@@ -435,8 +435,8 @@ class App(ctk.CTk):
         super().__init__()
         ctk.set_appearance_mode("dark")
         self.title(f"{APP_NAME} — Downloader Universal 4K")
-        self.geometry("820x760")
-        self.minsize(780, 700)
+        self.geometry("920x780")
+        self.minsize(840, 700)
         self.configure(fg_color=COLOR_BG)
 
         self.base_dir = get_base_dir()
@@ -465,6 +465,10 @@ class App(ctk.CTk):
         self.download_queue: list[dict] = []
         self.queue_running = False
         self.current_queue_index: int | None = None
+        self.transcript_tracks: list[dict] = []
+        self.transcript_title = ""
+        self.transcript_srt = ""
+        self.transcript_platform = "youtube"
         self.ffmpeg = find_ffmpeg()
         self.js_runtimes = find_js_runtimes()
         self.bgutil_server = find_bgutil_server()
@@ -494,6 +498,7 @@ class App(ctk.CTk):
 
         self.thumb_image: ctk.CTkImage | None = None
         self._build_ui(icon_png)
+        self._refresh_queue_ui()
         self._set_state()
         self._update_auth_ui()
         self._on_format_changed(self.container_var.get())
@@ -502,18 +507,18 @@ class App(ctk.CTk):
 
     def _build_ui(self, icon_png: Path) -> None:
         self.grid_columnconfigure(0, weight=1)
-        self.grid_rowconfigure(1, weight=1)
+        self.grid_rowconfigure(2, weight=1)
 
         header = ctk.CTkFrame(self, fg_color="transparent")
-        header.grid(row=0, column=0, padx=24, pady=(20, 12), sticky="ew")
+        header.grid(row=0, column=0, padx=22, pady=(16, 8), sticky="ew")
         header.grid_columnconfigure(1, weight=1)
 
         if icon_png.is_file():
             try:
-                logo_pil = Image.open(icon_png).resize((52, 52), Image.Resampling.LANCZOS)
-                self.logo_img = ctk.CTkImage(light_image=logo_pil, dark_image=logo_pil, size=(52, 52))
+                logo_pil = Image.open(icon_png).resize((44, 44), Image.Resampling.LANCZOS)
+                self.logo_img = ctk.CTkImage(light_image=logo_pil, dark_image=logo_pil, size=(44, 44))
                 logo_label = ctk.CTkLabel(header, image=self.logo_img, text="")
-                logo_label.grid(row=0, column=0, rowspan=2, padx=(0, 14), sticky="w")
+                logo_label.grid(row=0, column=0, rowspan=2, padx=(0, 12), sticky="w")
             except Exception:
                 pass
 
@@ -526,7 +531,7 @@ class App(ctk.CTk):
         title_lbl = ctk.CTkLabel(
             title_row,
             text=APP_NAME,
-            font=ctk.CTkFont(family="Segoe UI", size=24, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=22, weight="bold"),
             text_color=COLOR_TEXT_PRIMARY,
         )
         title_lbl.pack(side="left")
@@ -534,7 +539,7 @@ class App(ctk.CTk):
         badge_4k = ctk.CTkLabel(
             title_row,
             text=" 4K ULTRA HD ",
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=10, weight="bold"),
             fg_color="#D97706",
             text_color="#FFFFFF",
             corner_radius=6,
@@ -543,17 +548,30 @@ class App(ctk.CTk):
 
         sub_lbl = ctk.CTkLabel(
             title_box,
-            text="Baixe vídeos, reels, playlists e áudios do YouTube, Instagram, Facebook e TikTok",
+            text="YouTube • Instagram • Facebook • TikTok — Download, Fila e Transcrição",
             font=ctk.CTkFont(family="Segoe UI", size=12),
             text_color=COLOR_TEXT_MUTED,
         )
-        sub_lbl.pack(anchor="w", pady=(2, 0))
+        sub_lbl.pack(anchor="w", pady=(1, 0))
+
+        header_right = ctk.CTkFrame(header, fg_color="transparent")
+        header_right.grid(row=0, column=2, rowspan=2, sticky="e")
+
+        self.auth_badge = ctk.CTkLabel(
+            header_right,
+            text="  Não conectado  ",
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            fg_color=COLOR_CARD_ALT,
+            text_color=COLOR_TEXT_MUTED,
+            corner_radius=6,
+        )
+        self.auth_badge.pack(side="left", padx=(0, 10))
 
         tutorial_btn = ctk.CTkButton(
-            header,
+            header_right,
             text="📖 Como Usar",
-            width=115,
-            height=36,
+            width=110,
+            height=34,
             corner_radius=8,
             fg_color=COLOR_CARD_ALT,
             hover_color=COLOR_CARD_BORDER,
@@ -561,81 +579,103 @@ class App(ctk.CTk):
             font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
             command=self.open_tutorial,
         )
-        tutorial_btn.grid(row=0, column=2, rowspan=2, padx=(10, 0), sticky="e")
+        tutorial_btn.pack(side="left")
 
-        main_frame = ctk.CTkScrollableFrame(
-            self,
-            fg_color="transparent",
-            scrollbar_button_color=COLOR_CARD_BORDER,
-            scrollbar_button_hover_color=COLOR_ACCENT,
-        )
-        main_frame.grid(row=1, column=0, padx=20, pady=(0, 10), sticky="nsew")
-        main_frame.grid_columnconfigure(0, weight=1)
-
-        card_url = ctk.CTkFrame(main_frame, fg_color=COLOR_CARD, border_color=COLOR_CARD_BORDER, border_width=1, corner_radius=12)
-        card_url.pack(fill="x", pady=8, padx=4)
+        card_url = ctk.CTkFrame(self, fg_color=COLOR_CARD, border_color=COLOR_CARD_BORDER, border_width=1, corner_radius=12)
+        card_url.grid(row=1, column=0, padx=22, pady=(2, 8), sticky="ew")
         card_url.grid_columnconfigure(0, weight=1)
-
-        url_lbl = ctk.CTkLabel(
-            card_url,
-            text="Link do Vídeo ou Playlist:",
-            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
-            text_color=COLOR_TEXT_PRIMARY,
-        )
-        url_lbl.grid(row=0, column=0, columnspan=4, padx=18, pady=(14, 6), sticky="w")
 
         self.url_entry = ctk.CTkEntry(
             card_url,
             textvariable=self.url_var,
             placeholder_text="Cole o link do YouTube, Instagram, Facebook ou TikTok aqui...",
-            height=44,
+            height=42,
             corner_radius=8,
             border_color=COLOR_CARD_BORDER,
             fg_color=COLOR_CARD_ALT,
             text_color=COLOR_TEXT_PRIMARY,
             font=ctk.CTkFont(family="Segoe UI", size=13),
         )
-        self.url_entry.grid(row=1, column=0, padx=(18, 8), pady=(0, 16), sticky="ew")
+        self.url_entry.grid(row=0, column=0, padx=(14, 8), pady=12, sticky="ew")
         self.url_entry.bind("<Return>", lambda _e: self.analyze())
 
         paste_btn = ctk.CTkButton(
             card_url,
             text="📋 Colar",
-            width=80,
-            height=44,
+            width=78,
+            height=42,
             corner_radius=8,
             fg_color=COLOR_CARD_ALT,
             hover_color=COLOR_CARD_BORDER,
             text_color=COLOR_TEXT_PRIMARY,
             command=self.paste_from_clipboard,
         )
-        paste_btn.grid(row=1, column=1, padx=(0, 8), pady=(0, 16))
+        paste_btn.grid(row=0, column=1, padx=(0, 8), pady=12)
 
         self.analyze_btn = ctk.CTkButton(
             card_url,
-            text="Analisar",
-            width=105,
-            height=44,
+            text="🔍 Analisar",
+            width=104,
+            height=42,
             corner_radius=8,
             fg_color=COLOR_ACCENT,
             hover_color=COLOR_ACCENT_HOVER,
-            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
             command=self.analyze,
         )
-        self.analyze_btn.grid(row=1, column=2, padx=(0, 8), pady=(0, 16))
+        self.analyze_btn.grid(row=0, column=2, padx=(0, 8), pady=12)
 
         self.queue_add_top_btn = ctk.CTkButton(
             card_url,
             text="➕ Na Fila",
-            width=95,
-            height=44,
+            width=92,
+            height=42,
             corner_radius=8,
             fg_color="#10B981",
             hover_color="#059669",
-            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
             command=self.add_to_queue,
         )
-        self.queue_add_top_btn.grid(row=1, column=3, padx=(0, 18), pady=(0, 16))
+        self.queue_add_top_btn.grid(row=0, column=3, padx=(0, 8), pady=12)
+
+        self.transcribe_btn = ctk.CTkButton(
+            card_url,
+            text="📝 Transcrever",
+            width=118,
+            height=42,
+            corner_radius=8,
+            fg_color="#8B5CF6",
+            hover_color="#7C3AED",
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            command=self.transcribe,
+        )
+        self.transcribe_btn.grid(row=0, column=4, padx=(0, 14), pady=12)
+
+        self.tabs = ctk.CTkTabview(
+            self,
+            fg_color=COLOR_BG,
+            segmented_button_fg_color=COLOR_CARD,
+            segmented_button_selected_color=COLOR_ACCENT,
+            segmented_button_selected_hover_color=COLOR_ACCENT_HOVER,
+            segmented_button_unselected_color=COLOR_CARD,
+            segmented_button_unselected_hover_color=COLOR_CARD_ALT,
+            text_color=COLOR_TEXT_PRIMARY,
+            corner_radius=12,
+        )
+        self.tabs.grid(row=2, column=0, padx=22, pady=(0, 8), sticky="nsew")
+
+        tab_dl = self.tabs.add("⬇ Download")
+        tab_queue = self.tabs.add("📋 Fila")
+        tab_transcript = self.tabs.add("📝 Transcrição")
+
+        main_frame = ctk.CTkScrollableFrame(
+            tab_dl,
+            fg_color="transparent",
+            scrollbar_button_color=COLOR_CARD_BORDER,
+            scrollbar_button_hover_color=COLOR_ACCENT,
+        )
+        main_frame.pack(fill="both", expand=True)
+        main_frame.grid_columnconfigure(0, weight=1)
 
         self.card_info = ctk.CTkFrame(main_frame, fg_color=COLOR_CARD, border_color=COLOR_CARD_BORDER, border_width=1, corner_radius=12)
         self.card_info.grid_columnconfigure(1, weight=1)
@@ -648,7 +688,7 @@ class App(ctk.CTk):
             text="",
             font=ctk.CTkFont(family="Segoe UI", size=14, weight="bold"),
             text_color=COLOR_TEXT_PRIMARY,
-            wraplength=480,
+            wraplength=540,
             justify="left",
             anchor="w",
         )
@@ -675,7 +715,7 @@ class App(ctk.CTk):
         self.video_tier_badge.grid(row=2, column=1, padx=(0, 16), pady=(0, 16), sticky="w")
 
         card_settings = ctk.CTkFrame(main_frame, fg_color=COLOR_CARD, border_color=COLOR_CARD_BORDER, border_width=1, corner_radius=12)
-        card_settings.pack(fill="x", pady=8, padx=4)
+        card_settings.pack(fill="x", pady=6, padx=4)
         card_settings.grid_columnconfigure((0, 1), weight=1)
 
         self.q_label = ctk.CTkLabel(
@@ -699,7 +739,7 @@ class App(ctk.CTk):
             dropdown_hover_color=COLOR_ACCENT,
             font=ctk.CTkFont(family="Segoe UI", size=12),
         )
-        self.quality_menu.grid(row=1, column=0, padx=(18, 12), pady=(0, 16), sticky="ew")
+        self.quality_menu.grid(row=1, column=0, padx=(18, 12), pady=(0, 14), sticky="ew")
 
         fmt_label = ctk.CTkLabel(
             card_settings,
@@ -722,7 +762,7 @@ class App(ctk.CTk):
             font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
             command=self._on_format_changed,
         )
-        self.format_menu.grid(row=1, column=1, padx=(12, 18), pady=(0, 16), sticky="ew")
+        self.format_menu.grid(row=1, column=1, padx=(12, 18), pady=(0, 14), sticky="ew")
 
         dest_label = ctk.CTkLabel(
             card_settings,
@@ -742,7 +782,7 @@ class App(ctk.CTk):
             fg_color=COLOR_CARD_ALT,
             font=ctk.CTkFont(family="Segoe UI", size=12),
         )
-        self.folder_entry.grid(row=3, column=0, padx=(18, 12), pady=(0, 16), sticky="ew")
+        self.folder_entry.grid(row=3, column=0, padx=(18, 12), pady=(0, 14), sticky="ew")
 
         self.folder_btn = ctk.CTkButton(
             card_settings,
@@ -754,38 +794,24 @@ class App(ctk.CTk):
             text_color=COLOR_TEXT_PRIMARY,
             command=self.choose_folder,
         )
-        self.folder_btn.grid(row=3, column=1, padx=(12, 18), pady=(0, 16), sticky="ew")
+        self.folder_btn.grid(row=3, column=1, padx=(12, 18), pady=(0, 14), sticky="ew")
 
         card_auth = ctk.CTkFrame(main_frame, fg_color=COLOR_CARD, border_color=COLOR_CARD_BORDER, border_width=1, corner_radius=12)
-        card_auth.pack(fill="x", pady=8, padx=4)
+        card_auth.pack(fill="x", pady=6, padx=4)
         card_auth.grid_columnconfigure(0, weight=1)
 
-        auth_header = ctk.CTkFrame(card_auth, fg_color="transparent")
-        auth_header.grid(row=0, column=0, columnspan=3, padx=18, pady=(14, 8), sticky="ew")
-        auth_header.grid_columnconfigure(1, weight=1)
-
         auth_title = ctk.CTkLabel(
-            auth_header,
+            card_auth,
             text="Autenticação do YouTube (Anti-Robô):",
             font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
             text_color=COLOR_TEXT_PRIMARY,
         )
-        auth_title.grid(row=0, column=0, sticky="w")
-
-        self.auth_badge = ctk.CTkLabel(
-            auth_header,
-            text="  Não conectado  ",
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
-            fg_color=COLOR_CARD_ALT,
-            text_color=COLOR_TEXT_MUTED,
-            corner_radius=6,
-        )
-        self.auth_badge.grid(row=0, column=2, sticky="e")
+        auth_title.grid(row=0, column=0, columnspan=3, padx=18, pady=(12, 8), sticky="w")
 
         self.login_btn = ctk.CTkButton(
             card_auth,
             text="🔑 Fazer Login no YouTube",
-            height=38,
+            height=36,
             corner_radius=8,
             fg_color="#2563EB",
             hover_color="#1D4ED8",
@@ -819,16 +845,16 @@ class App(ctk.CTk):
         )
         self.cookies_box.pack(side="left")
 
-        self.card_queue = ctk.CTkFrame(main_frame, fg_color=COLOR_CARD, border_color=COLOR_CARD_BORDER, border_width=1, corner_radius=12)
-        self.card_queue.grid_columnconfigure(0, weight=1)
+        self.card_queue = ctk.CTkFrame(tab_queue, fg_color=COLOR_CARD, border_color=COLOR_CARD_BORDER, border_width=1, corner_radius=12)
+        self.card_queue.pack(fill="both", expand=True, padx=4, pady=6)
 
         queue_header = ctk.CTkFrame(self.card_queue, fg_color="transparent")
-        queue_header.pack(fill="x", padx=18, pady=(14, 8))
+        queue_header.pack(fill="x", padx=16, pady=(14, 8))
 
         self.queue_title_lbl = ctk.CTkLabel(
             queue_header,
             text="📋 Fila de Downloads (0)",
-            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=14, weight="bold"),
             text_color=COLOR_TEXT_PRIMARY,
         )
         self.queue_title_lbl.pack(side="left")
@@ -836,13 +862,13 @@ class App(ctk.CTk):
         self.queue_clear_btn = ctk.CTkButton(
             queue_header,
             text="🗑 Limpar",
-            width=85,
-            height=30,
+            width=90,
+            height=34,
             corner_radius=8,
             fg_color=COLOR_CARD_ALT,
             hover_color=COLOR_CARD_BORDER,
             text_color=COLOR_TEXT_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
             command=self.clear_queue,
         )
         self.queue_clear_btn.pack(side="right", padx=(8, 0))
@@ -850,38 +876,135 @@ class App(ctk.CTk):
         self.queue_start_btn = ctk.CTkButton(
             queue_header,
             text="▶ Baixar Fila",
-            width=120,
-            height=30,
+            width=130,
+            height=34,
             corner_radius=8,
             fg_color="#10B981",
             hover_color="#059669",
-            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
             command=self.start_queue,
         )
         self.queue_start_btn.pack(side="right")
 
         self.queue_list_frame = ctk.CTkScrollableFrame(
             self.card_queue,
-            height=130,
             fg_color=COLOR_CARD_ALT,
             corner_radius=8,
             scrollbar_button_color=COLOR_CARD_BORDER,
             scrollbar_button_hover_color=COLOR_ACCENT,
         )
-        self.queue_list_frame.pack(fill="x", padx=18, pady=(0, 14))
+        self.queue_list_frame.pack(fill="both", expand=True, padx=16, pady=(0, 14))
 
-        bottom = ctk.CTkFrame(self, fg_color=COLOR_CARD, border_color=COLOR_CARD_BORDER, border_width=1, corner_radius=16)
-        bottom.grid(row=2, column=0, padx=20, pady=(6, 18), sticky="ew")
+        card_transcript = ctk.CTkFrame(tab_transcript, fg_color=COLOR_CARD, border_color=COLOR_CARD_BORDER, border_width=1, corner_radius=12)
+        card_transcript.pack(fill="both", expand=True, padx=4, pady=6)
+
+        tr_header = ctk.CTkFrame(card_transcript, fg_color="transparent")
+        tr_header.pack(fill="x", padx=16, pady=(14, 8))
+        tr_header.grid_columnconfigure(0, weight=1)
+
+        self.transcript_title_lbl = ctk.CTkLabel(
+            tr_header,
+            text="📝 Cole um link acima e clique em 'Transcrever' para exibir o texto aqui",
+            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+            text_color=COLOR_TEXT_PRIMARY,
+            anchor="w",
+        )
+        self.transcript_title_lbl.grid(row=0, column=0, sticky="ew", padx=(0, 10))
+
+        self.transcript_lang_var = ctk.StringVar(value="Sem idiomas")
+        self.transcript_lang_menu = ctk.CTkOptionMenu(
+            tr_header,
+            variable=self.transcript_lang_var,
+            values=["Sem idiomas"],
+            width=210,
+            height=32,
+            corner_radius=8,
+            fg_color=COLOR_CARD_ALT,
+            button_color=COLOR_CARD_BORDER,
+            button_hover_color=COLOR_ACCENT,
+            dropdown_fg_color=COLOR_CARD,
+            state="disabled",
+            command=self._on_transcript_lang_change,
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+        )
+        self.transcript_lang_menu.grid(row=0, column=1, sticky="e")
+
+        self.transcript_box = ctk.CTkTextbox(
+            card_transcript,
+            fg_color=COLOR_CARD_ALT,
+            border_color=COLOR_CARD_BORDER,
+            border_width=1,
+            corner_radius=10,
+            text_color=COLOR_TEXT_PRIMARY,
+            font=ctk.CTkFont(family="Segoe UI", size=13),
+            wrap="word",
+        )
+        self.transcript_box.pack(fill="both", expand=True, padx=16, pady=(0, 10))
+        self.transcript_box.insert(
+            "1.0",
+            "O texto transcrito aparecerá aqui pronto para selecionar e copiar (Ctrl + C) ou salvar em .TXT / .SRT.",
+        )
+
+        tr_actions = ctk.CTkFrame(card_transcript, fg_color="transparent")
+        tr_actions.pack(fill="x", padx=16, pady=(0, 14))
+
+        self.transcript_copy_btn = ctk.CTkButton(
+            tr_actions,
+            text="📋 Copiar Tudo",
+            height=36,
+            corner_radius=8,
+            fg_color="#2563EB",
+            hover_color="#1D4ED8",
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            command=self.copy_transcript,
+        )
+        self.transcript_copy_btn.pack(side="left", padx=(0, 8))
+
+        ctk.CTkButton(
+            tr_actions,
+            text="💾 Salvar .TXT",
+            height=36,
+            corner_radius=8,
+            fg_color="#10B981",
+            hover_color="#059669",
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            command=lambda: self.save_transcript("txt"),
+        ).pack(side="left", padx=(0, 8))
+
+        ctk.CTkButton(
+            tr_actions,
+            text="💾 Salvar .SRT",
+            height=36,
+            corner_radius=8,
+            fg_color=COLOR_CARD_ALT,
+            hover_color=COLOR_CARD_BORDER,
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            command=lambda: self.save_transcript("srt"),
+        ).pack(side="left")
+
+        ctk.CTkButton(
+            tr_actions,
+            text="🧹 Limpar",
+            height=36,
+            width=95,
+            corner_radius=8,
+            fg_color=COLOR_CARD_ALT,
+            hover_color=COLOR_CARD_BORDER,
+            command=self.clear_transcript,
+        ).pack(side="right")
+
+        bottom = ctk.CTkFrame(self, fg_color=COLOR_CARD, border_color=COLOR_CARD_BORDER, border_width=1, corner_radius=14)
+        bottom.grid(row=3, column=0, padx=22, pady=(2, 16), sticky="ew")
         bottom.grid_columnconfigure(0, weight=1)
 
         actions = ctk.CTkFrame(bottom, fg_color="transparent")
-        actions.pack(fill="x", padx=18, pady=(16, 12))
+        actions.pack(fill="x", padx=16, pady=(14, 10))
         actions.grid_columnconfigure(0, weight=1)
 
         self.download_btn = ctk.CTkButton(
             actions,
             text="⬇ BAIXAR VÍDEO",
-            height=46,
+            height=44,
             corner_radius=10,
             fg_color=COLOR_ACCENT,
             hover_color=COLOR_ACCENT_HOVER,
@@ -890,57 +1013,31 @@ class App(ctk.CTk):
         )
         self.download_btn.grid(row=0, column=0, sticky="ew")
 
-        self.queue_add_btn = ctk.CTkButton(
-            actions,
-            text="➕ Fila",
-            height=46,
-            width=95,
-            corner_radius=10,
-            fg_color="#10B981",
-            hover_color="#059669",
-            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
-            command=self.add_to_queue,
-        )
-        self.queue_add_btn.grid(row=0, column=1, padx=(10, 0))
-
-        self.transcribe_btn = ctk.CTkButton(
-            actions,
-            text="📝 Transcrever",
-            height=46,
-            width=125,
-            corner_radius=10,
-            fg_color="#8B5CF6",
-            hover_color="#7C3AED",
-            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
-            command=self.transcribe,
-        )
-        self.transcribe_btn.grid(row=0, column=2, padx=(10, 0))
-
         self.cancel_btn = ctk.CTkButton(
             actions,
             text="Cancelar",
-            height=46,
-            width=95,
+            height=44,
+            width=100,
             corner_radius=10,
             fg_color=COLOR_CARD_ALT,
             hover_color=COLOR_CARD_BORDER,
             text_color=COLOR_TEXT_PRIMARY,
             command=self.cancel,
         )
-        self.cancel_btn.grid(row=0, column=3, padx=(10, 0))
+        self.cancel_btn.grid(row=0, column=1, padx=(10, 0))
 
         self.open_btn = ctk.CTkButton(
             actions,
             text="📂 Abrir Pasta",
-            height=46,
-            width=115,
+            height=44,
+            width=120,
             corner_radius=10,
             fg_color=COLOR_CARD_ALT,
             hover_color=COLOR_CARD_BORDER,
             text_color=COLOR_TEXT_PRIMARY,
             command=self.open_folder,
         )
-        self.open_btn.grid(row=0, column=4, padx=(10, 0))
+        self.open_btn.grid(row=0, column=2, padx=(10, 0))
 
         self.progress = ctk.CTkProgressBar(
             bottom,
@@ -1141,6 +1238,7 @@ class App(ctk.CTk):
         self.is_playlist = False
         self.playlist_count = 1
         self.analyzed_url = url
+        self.tabs.set("⬇ Download")
         self.card_info.pack_forget()
         self.quality_menu.configure(values=[BEST])
         self.quality_var.set(BEST)
@@ -1258,6 +1356,7 @@ class App(ctk.CTk):
         self._refresh_queue_ui()
         self._set_state()
         if not self.busy:
+            self.tabs.set("📋 Fila")
             pending = sum(1 for item in self.download_queue if item["status"] == "Aguardando")
             self.status_var.set(f"Item adicionado à fila ({pending} aguardando). Cole mais links ou clique em '▶ Baixar Fila'.")
 
@@ -1289,11 +1388,15 @@ class App(ctk.CTk):
             child.destroy()
 
         if not self.download_queue:
-            self.card_queue.pack_forget()
+            self.queue_title_lbl.configure(text="📋 Fila de Downloads (0)")
+            ctk.CTkLabel(
+                self.queue_list_frame,
+                text="Nenhum item na fila ainda.\nCole um link no topo e clique em '➕ Na Fila' para adicionar vários vídeos.",
+                font=ctk.CTkFont(family="Segoe UI", size=12),
+                text_color=COLOR_TEXT_MUTED,
+                justify="center",
+            ).pack(pady=40)
             return
-
-        if not self.card_queue.winfo_ismapped():
-            self.card_queue.pack(fill="x", pady=8, padx=4)
 
         pending = sum(1 for item in self.download_queue if item["status"] == "Aguardando")
         self.queue_title_lbl.configure(
@@ -1429,6 +1532,10 @@ class App(ctk.CTk):
             and url in (self.analyzed_url, self.info.get("webpage_url") or "")
         )
         cached_info = self.info if use_cached else None
+        self.tabs.set("📝 Transcrição")
+        self.transcript_title_lbl.configure(text="📝 Extraindo transcrição sem baixar o vídeo…")
+        self.transcript_box.delete("1.0", "end")
+        self.transcript_box.insert("1.0", "Carregando legendas e montando o texto transcrito…")
         self.progress.configure(mode="indeterminate")
         self.progress.start()
         self.status_var.set("Extraindo legendas e transcrição sem baixar o vídeo…")
@@ -1501,165 +1608,89 @@ class App(ctk.CTk):
 
     def _on_transcript(self, payload: tuple) -> None:
         title, tracks, initial_idx, clean_text, srt_text, platform = payload
-        self._finish("✅ Transcrição pronta (sem baixar o vídeo)!")
-        self.progress.set(1.0)
-        self.progress_detail_var.set("100%")
-        self._open_transcript_window(title, tracks, initial_idx, clean_text, srt_text, platform)
-
-    def _open_transcript_window(
-        self,
-        title: str,
-        tracks: list[dict],
-        initial_idx: int,
-        clean_text: str,
-        srt_text: str,
-        platform: str = "youtube",
-    ) -> None:
-        win = ctk.CTkToplevel(self)
-        win.title(f"Transcrição — {title[:50]}")
-        win.geometry("740x600")
-        win.minsize(600, 480)
-        win.configure(fg_color=COLOR_BG)
-        win.transient(self)
-
-        state = {"clean": clean_text, "srt": srt_text}
-
-        top_bar = ctk.CTkFrame(win, fg_color="transparent")
-        top_bar.pack(fill="x", padx=20, pady=(16, 8))
-        top_bar.grid_columnconfigure(0, weight=1)
-
-        ctk.CTkLabel(
-            top_bar,
-            text=f"📝 {title}",
-            font=ctk.CTkFont(family="Segoe UI", size=15, weight="bold"),
-            text_color=COLOR_TEXT_PRIMARY,
-            wraplength=460,
-            justify="left",
-            anchor="w",
-        ).grid(row=0, column=0, sticky="w")
+        self.transcript_title = title
+        self.transcript_tracks = tracks
+        self.transcript_srt = srt_text
+        self.transcript_platform = platform
 
         lang_labels = [t["label"] for t in tracks]
-        lang_var = ctk.StringVar(value=lang_labels[initial_idx])
+        self.transcript_lang_menu.configure(values=lang_labels, state="normal")
+        self.transcript_lang_var.set(lang_labels[initial_idx])
+        short_title = title if len(title) <= 62 else f"{title[:59]}..."
+        self.transcript_title_lbl.configure(text=f"📝 {short_title}")
+        self.transcript_box.delete("1.0", "end")
+        self.transcript_box.insert("1.0", clean_text)
+        self.tabs.set("📝 Transcrição")
 
-        textbox = ctk.CTkTextbox(
-            win,
-            fg_color=COLOR_CARD,
-            border_color=COLOR_CARD_BORDER,
-            border_width=1,
-            corner_radius=10,
-            text_color=COLOR_TEXT_PRIMARY,
-            font=ctk.CTkFont(family="Segoe UI", size=13),
-            wrap="word",
+        self._finish("✅ Transcrição pronta na tela! Você já pode copiar ou salvar.")
+        self.progress.set(1.0)
+        self.progress_detail_var.set("100%")
+
+    def _on_transcript_lang_change(self, choice: str) -> None:
+        if not self.transcript_tracks:
+            return
+        labels = [t["label"] for t in self.transcript_tracks]
+        idx = labels.index(choice) if choice in labels else 0
+        self.transcript_box.delete("1.0", "end")
+        self.transcript_box.insert("1.0", "Carregando legenda no idioma selecionado…")
+        track = self.transcript_tracks[idx]
+        platform = self.transcript_platform
+
+        def _load() -> None:
+            try:
+                c_txt, s_txt = self._fetch_track_transcript(track, platform=platform)
+                self.after(0, lambda: self._apply_transcript_text(c_txt, s_txt))
+            except Exception as exc:
+                err_msg = clean_error(exc)
+                self.after(0, lambda: self._apply_transcript_text(f"Erro ao carregar idioma:\n{err_msg}", ""))
+
+        threading.Thread(target=_load, daemon=True).start()
+
+    def _apply_transcript_text(self, clean_text: str, srt_text: str) -> None:
+        self.transcript_srt = srt_text
+        self.transcript_box.delete("1.0", "end")
+        self.transcript_box.insert("1.0", clean_text)
+
+    def copy_transcript(self) -> None:
+        text = self.transcript_box.get("1.0", "end-1c").strip()
+        if not text:
+            return
+        self.clipboard_clear()
+        self.clipboard_append(text)
+        self.transcript_copy_btn.configure(text="✔ Copiado!")
+        self.status_var.set("✅ Texto da transcrição copiado para a área de transferência!")
+        self.after(1800, lambda: self.transcript_copy_btn.configure(text="📋 Copiar Tudo"))
+
+    def save_transcript(self, ext: str) -> None:
+        text = self.transcript_box.get("1.0", "end-1c").strip()
+        content = self.transcript_srt if (ext == "srt" and self.transcript_srt) else text
+        if not content:
+            messagebox.showinfo(APP_NAME, "Não há texto transcrito para salvar.")
+            return
+        safe_title = re.sub(r'[<>:"/\\|?*]', "_", self.transcript_title).strip()[:80] or "transcricao"
+        path = filedialog.asksaveasfilename(
+            initialdir=self.folder_var.get(),
+            initialfile=f"{safe_title}.{ext}",
+            defaultextension=f".{ext}",
+            filetypes=[(f"Arquivo {ext.upper()}", f"*.{ext}"), ("Todos os arquivos", "*.*")],
         )
-        textbox.pack(fill="both", expand=True, padx=20, pady=8)
-        textbox.insert("1.0", clean_text)
+        if path:
+            Path(path).write_text(content, encoding="utf-8")
+            self.status_var.set(f"✅ Transcrição salva em: {path}")
+            messagebox.showinfo(APP_NAME, f"Transcrição salva em:\n{path}")
 
-        def _on_lang_change(choice: str) -> None:
-            idx = lang_labels.index(choice) if choice in lang_labels else 0
-            textbox.delete("1.0", "end")
-            textbox.insert("1.0", "Carregando legenda no idioma selecionado…")
-
-            def _load() -> None:
-                try:
-                    c_txt, s_txt = self._fetch_track_transcript(tracks[idx], platform=platform)
-                    win.after(0, lambda: _apply_text(c_txt, s_txt))
-                except Exception as exc:
-                    err_msg = clean_error(exc)
-                    win.after(0, lambda: _apply_text(f"Erro ao carregar idioma:\n{err_msg}", ""))
-
-            def _apply_text(c_txt: str, s_txt: str) -> None:
-                if not win.winfo_exists():
-                    return
-                state["clean"] = c_txt
-                state["srt"] = s_txt
-                textbox.delete("1.0", "end")
-                textbox.insert("1.0", c_txt)
-
-            threading.Thread(target=_load, daemon=True).start()
-
-        lang_menu = ctk.CTkOptionMenu(
-            top_bar,
-            variable=lang_var,
-            values=lang_labels,
-            width=220,
-            height=34,
-            corner_radius=8,
-            fg_color=COLOR_CARD_ALT,
-            button_color=COLOR_CARD_BORDER,
-            button_hover_color=COLOR_ACCENT,
-            dropdown_fg_color=COLOR_CARD,
-            command=_on_lang_change,
-            font=ctk.CTkFont(family="Segoe UI", size=11),
+    def clear_transcript(self) -> None:
+        self.transcript_tracks = []
+        self.transcript_title = ""
+        self.transcript_srt = ""
+        self.transcript_title_lbl.configure(text="📝 Cole um link acima e clique em 'Transcrever' para exibir o texto aqui")
+        self.transcript_lang_menu.configure(values=["Sem idiomas"], state="disabled")
+        self.transcript_lang_var.set("Sem idiomas")
+        self.transcript_box.delete("1.0", "end")
+        self.transcript_box.insert(
+            "1.0",
+            "O texto transcrito aparecerá aqui pronto para selecionar e copiar (Ctrl + C) ou salvar em .TXT / .SRT.",
         )
-        lang_menu.grid(row=0, column=1, padx=(10, 0), sticky="e")
-
-        btn_bar = ctk.CTkFrame(win, fg_color="transparent")
-        btn_bar.pack(fill="x", padx=20, pady=(4, 16))
-
-        def _copy_all() -> None:
-            win.clipboard_clear()
-            win.clipboard_append(textbox.get("1.0", "end-1c"))
-            copy_btn.configure(text="✔ Copiado!")
-            win.after(1800, lambda: copy_btn.configure(text="📋 Copiar Tudo") if win.winfo_exists() else None)
-
-        def _save_file(ext: str) -> None:
-            safe_title = re.sub(r'[<>:"/\\|?*]', "_", title).strip()[:80] or "transcricao"
-            content = state["srt"] if ext == "srt" else textbox.get("1.0", "end-1c")
-            path = filedialog.asksaveasfilename(
-                parent=win,
-                initialdir=self.folder_var.get(),
-                initialfile=f"{safe_title}.{ext}",
-                defaultextension=f".{ext}",
-                filetypes=[(f"Arquivo {ext.upper()}", f"*.{ext}"), ("Todos os arquivos", "*.*")],
-            )
-            if path:
-                Path(path).write_text(content, encoding="utf-8")
-                messagebox.showinfo(APP_NAME, f"Transcrição salva em:\n{path}", parent=win)
-
-        copy_btn = ctk.CTkButton(
-            btn_bar,
-            text="📋 Copiar Tudo",
-            height=38,
-            corner_radius=8,
-            fg_color="#2563EB",
-            hover_color="#1D4ED8",
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
-            command=_copy_all,
-        )
-        copy_btn.pack(side="left", padx=(0, 8))
-
-        ctk.CTkButton(
-            btn_bar,
-            text="💾 Salvar .TXT",
-            height=38,
-            corner_radius=8,
-            fg_color="#10B981",
-            hover_color="#059669",
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
-            command=lambda: _save_file("txt"),
-        ).pack(side="left", padx=(0, 8))
-
-        ctk.CTkButton(
-            btn_bar,
-            text="💾 Salvar .SRT",
-            height=38,
-            corner_radius=8,
-            fg_color=COLOR_CARD_ALT,
-            hover_color=COLOR_CARD_BORDER,
-            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
-            command=lambda: _save_file("srt"),
-        ).pack(side="left")
-
-        ctk.CTkButton(
-            btn_bar,
-            text="Fechar",
-            height=38,
-            width=90,
-            corner_radius=8,
-            fg_color=COLOR_CARD_ALT,
-            hover_color=COLOR_CARD_BORDER,
-            command=win.destroy,
-        ).pack(side="right")
 
     def _persist(self) -> None:
         self.settings.update(
