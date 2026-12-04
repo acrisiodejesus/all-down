@@ -336,6 +336,10 @@ class App(ctk.CTk):
 
         self.is_playlist = False
         self.playlist_count = 1
+        self.analyzed_url = ""
+        self.download_queue: list[dict] = []
+        self.queue_running = False
+        self.current_queue_index: int | None = None
         self.ffmpeg = find_ffmpeg()
         self.js_runtimes = find_js_runtimes()
         self.bgutil_server = find_bgutil_server()
@@ -453,7 +457,7 @@ class App(ctk.CTk):
             font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
             text_color=COLOR_TEXT_PRIMARY,
         )
-        url_lbl.grid(row=0, column=0, columnspan=3, padx=18, pady=(14, 6), sticky="w")
+        url_lbl.grid(row=0, column=0, columnspan=4, padx=18, pady=(14, 6), sticky="w")
 
         self.url_entry = ctk.CTkEntry(
             card_url,
@@ -466,13 +470,13 @@ class App(ctk.CTk):
             text_color=COLOR_TEXT_PRIMARY,
             font=ctk.CTkFont(family="Segoe UI", size=13),
         )
-        self.url_entry.grid(row=1, column=0, padx=(18, 10), pady=(0, 16), sticky="ew")
+        self.url_entry.grid(row=1, column=0, padx=(18, 8), pady=(0, 16), sticky="ew")
         self.url_entry.bind("<Return>", lambda _e: self.analyze())
 
         paste_btn = ctk.CTkButton(
             card_url,
             text="📋 Colar",
-            width=85,
+            width=80,
             height=44,
             corner_radius=8,
             fg_color=COLOR_CARD_ALT,
@@ -480,12 +484,12 @@ class App(ctk.CTk):
             text_color=COLOR_TEXT_PRIMARY,
             command=self.paste_from_clipboard,
         )
-        paste_btn.grid(row=1, column=1, padx=(0, 10), pady=(0, 16))
+        paste_btn.grid(row=1, column=1, padx=(0, 8), pady=(0, 16))
 
         self.analyze_btn = ctk.CTkButton(
             card_url,
-            text="Analisar Vídeo",
-            width=135,
+            text="Analisar",
+            width=105,
             height=44,
             corner_radius=8,
             fg_color=COLOR_ACCENT,
@@ -493,7 +497,20 @@ class App(ctk.CTk):
             font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
             command=self.analyze,
         )
-        self.analyze_btn.grid(row=1, column=2, padx=(0, 18), pady=(0, 16))
+        self.analyze_btn.grid(row=1, column=2, padx=(0, 8), pady=(0, 16))
+
+        self.queue_add_top_btn = ctk.CTkButton(
+            card_url,
+            text="➕ Na Fila",
+            width=95,
+            height=44,
+            corner_radius=8,
+            fg_color="#10B981",
+            hover_color="#059669",
+            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+            command=self.add_to_queue,
+        )
+        self.queue_add_top_btn.grid(row=1, column=3, padx=(0, 18), pady=(0, 16))
 
         self.card_info = ctk.CTkFrame(main_frame, fg_color=COLOR_CARD, border_color=COLOR_CARD_BORDER, border_width=1, corner_radius=12)
         self.card_info.grid_columnconfigure(1, weight=1)
@@ -677,6 +694,57 @@ class App(ctk.CTk):
         )
         self.cookies_box.pack(side="left")
 
+        self.card_queue = ctk.CTkFrame(main_frame, fg_color=COLOR_CARD, border_color=COLOR_CARD_BORDER, border_width=1, corner_radius=12)
+        self.card_queue.grid_columnconfigure(0, weight=1)
+
+        queue_header = ctk.CTkFrame(self.card_queue, fg_color="transparent")
+        queue_header.pack(fill="x", padx=18, pady=(14, 8))
+
+        self.queue_title_lbl = ctk.CTkLabel(
+            queue_header,
+            text="📋 Fila de Downloads (0)",
+            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+            text_color=COLOR_TEXT_PRIMARY,
+        )
+        self.queue_title_lbl.pack(side="left")
+
+        self.queue_clear_btn = ctk.CTkButton(
+            queue_header,
+            text="🗑 Limpar",
+            width=85,
+            height=30,
+            corner_radius=8,
+            fg_color=COLOR_CARD_ALT,
+            hover_color=COLOR_CARD_BORDER,
+            text_color=COLOR_TEXT_PRIMARY,
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            command=self.clear_queue,
+        )
+        self.queue_clear_btn.pack(side="right", padx=(8, 0))
+
+        self.queue_start_btn = ctk.CTkButton(
+            queue_header,
+            text="▶ Baixar Fila",
+            width=120,
+            height=30,
+            corner_radius=8,
+            fg_color="#10B981",
+            hover_color="#059669",
+            font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+            command=self.start_queue,
+        )
+        self.queue_start_btn.pack(side="right")
+
+        self.queue_list_frame = ctk.CTkScrollableFrame(
+            self.card_queue,
+            height=130,
+            fg_color=COLOR_CARD_ALT,
+            corner_radius=8,
+            scrollbar_button_color=COLOR_CARD_BORDER,
+            scrollbar_button_hover_color=COLOR_ACCENT,
+        )
+        self.queue_list_frame.pack(fill="x", padx=18, pady=(0, 14))
+
         bottom = ctk.CTkFrame(self, fg_color=COLOR_CARD, border_color=COLOR_CARD_BORDER, border_width=1, corner_radius=16)
         bottom.grid(row=2, column=0, padx=20, pady=(6, 18), sticky="ew")
         bottom.grid_columnconfigure(0, weight=1)
@@ -697,6 +765,19 @@ class App(ctk.CTk):
         )
         self.download_btn.grid(row=0, column=0, sticky="ew")
 
+        self.queue_add_btn = ctk.CTkButton(
+            actions,
+            text="➕ Fila",
+            height=46,
+            width=95,
+            corner_radius=10,
+            fg_color="#10B981",
+            hover_color="#059669",
+            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+            command=self.add_to_queue,
+        )
+        self.queue_add_btn.grid(row=0, column=1, padx=(10, 0))
+
         self.cancel_btn = ctk.CTkButton(
             actions,
             text="Cancelar",
@@ -708,7 +789,7 @@ class App(ctk.CTk):
             text_color=COLOR_TEXT_PRIMARY,
             command=self.cancel,
         )
-        self.cancel_btn.grid(row=0, column=1, padx=(10, 0))
+        self.cancel_btn.grid(row=0, column=2, padx=(10, 0))
 
         self.open_btn = ctk.CTkButton(
             actions,
@@ -721,7 +802,7 @@ class App(ctk.CTk):
             text_color=COLOR_TEXT_PRIMARY,
             command=self.open_folder,
         )
-        self.open_btn.grid(row=0, column=2, padx=(10, 0))
+        self.open_btn.grid(row=0, column=3, padx=(10, 0))
 
         self.progress = ctk.CTkProgressBar(
             bottom,
@@ -861,7 +942,7 @@ class App(ctk.CTk):
     def _set_state(self) -> None:
         busy = self.busy
         self.analyze_btn.configure(state="disabled" if busy else "normal")
-        self.url_entry.configure(state="disabled" if busy else "normal")
+        self.url_entry.configure(state="normal")
         self.folder_btn.configure(state="disabled" if busy else "normal")
         can_download = not busy and self.info is not None
         self.download_btn.configure(state="normal" if can_download else "disabled")
@@ -880,6 +961,9 @@ class App(ctk.CTk):
         self.cookies_box.configure(state="normal" if not busy else "disabled")
         self.login_btn.configure(state="disabled" if busy else "normal")
         self.cancel_btn.configure(state="normal" if busy else "disabled")
+        has_pending = any(item["status"] == "Aguardando" for item in self.download_queue)
+        self.queue_start_btn.configure(state="normal" if (not busy and has_pending) else "disabled")
+        self.queue_clear_btn.configure(state="normal" if self.download_queue else "disabled")
 
     def choose_folder(self) -> None:
         folder = filedialog.askdirectory(initialdir=self.folder_var.get(), title="Escolha onde salvar")
@@ -917,6 +1001,7 @@ class App(ctk.CTk):
         self.info = None
         self.is_playlist = False
         self.playlist_count = 1
+        self.analyzed_url = url
         self.card_info.pack_forget()
         self.quality_menu.configure(values=[BEST])
         self.quality_var.set(BEST)
@@ -960,6 +1045,234 @@ class App(ctk.CTk):
             self.status_var.set(msg)
             self.progress_detail_var.set("0%")
             self._run_worker(self._download_worker, webpage_url, height, container, folder, "320", is_pl, playlist_title)
+
+    def add_to_queue(self) -> None:
+        url = self.url_var.get().strip()
+        if not url:
+            messagebox.showinfo(APP_NAME, "Cole o link do vídeo ou playlist antes de adicionar à fila.")
+            return
+        folder = self.folder_var.get()
+        if not os.path.isdir(folder):
+            messagebox.showerror(APP_NAME, "A pasta de destino não existe.")
+            return
+
+        container = self.container_var.get().lower()
+        is_audio = container == "mp3"
+        bitrate = AUDIO_QUALITY_MAP.get(self.quality_var.get(), "320") if is_audio else "320"
+
+        use_analyzed = (
+            self.info is not None
+            and url in (self.analyzed_url, self.info.get("webpage_url") or "")
+        )
+        if use_analyzed:
+            target_url = self.info.get("webpage_url") or url
+            plat = detect_platform(target_url)
+            title = self.info.get("title") or "Vídeo"
+            is_pl = getattr(self, "is_playlist", False)
+            height = None if is_audio else self.quality_map.get(self.quality_var.get())
+            q_label = f"{bitrate} kbps" if is_audio else self.quality_var.get().split(" (")[0]
+            playlist_title = title
+        else:
+            target_url = url
+            plat = detect_platform(target_url)
+            if plat == "youtube" and ("watch?" in target_url or "watch/" in target_url) and "list=" in target_url:
+                ans = messagebox.askyesno(
+                    APP_NAME,
+                    "O link informado pertence a uma Playlist.\n\n"
+                    "Deseja adicionar a PLAYLIST COMPLETA à fila?\n\n"
+                    "• Sim: Adicionar toda a Playlist\n"
+                    "• Não: Adicionar apenas este vídeo",
+                )
+                if not ans:
+                    target_url = re.sub(r"[&?]list=[^&]+", "", target_url)
+            is_pl = plat == "youtube" and (
+                ("playlist?list=" in target_url) or ("list=" in target_url and "watch" not in target_url) or ("list=" in target_url)
+            )
+            plat_name, _, _ = PLATFORM_INFO.get(plat, PLATFORM_INFO["other"])
+            short_url = target_url if len(target_url) <= 46 else f"{target_url[:43]}..."
+            title = f"{plat_name} ({'Playlist' if is_pl else 'Link'}): {short_url}"
+            height = None
+            q_label = f"{bitrate} kbps" if is_audio else "Auto"
+            playlist_title = "Playlist"
+
+        self.download_queue.append(
+            {
+                "url": target_url,
+                "title": title,
+                "platform": plat,
+                "height": height,
+                "container": container,
+                "bitrate": bitrate,
+                "folder": folder,
+                "is_playlist": is_pl,
+                "playlist_title": playlist_title,
+                "q_label": q_label,
+                "status": "Aguardando",
+                "error": None,
+            }
+        )
+        self.url_var.set("")
+        if use_analyzed:
+            self.info = None
+            self.analyzed_url = ""
+            self.card_info.pack_forget()
+        self._refresh_queue_ui()
+        self._set_state()
+        if not self.busy:
+            pending = sum(1 for item in self.download_queue if item["status"] == "Aguardando")
+            self.status_var.set(f"Item adicionado à fila ({pending} aguardando). Cole mais links ou clique em '▶ Baixar Fila'.")
+
+    def remove_from_queue(self, index: int) -> None:
+        if 0 <= index < len(self.download_queue):
+            if self.download_queue[index]["status"] == "Baixando...":
+                return
+            self.download_queue.pop(index)
+            if self.current_queue_index is not None:
+                if index < self.current_queue_index:
+                    self.current_queue_index -= 1
+                elif index == self.current_queue_index:
+                    self.current_queue_index = None
+            self._refresh_queue_ui()
+            self._set_state()
+
+    def clear_queue(self) -> None:
+        if self.queue_running:
+            self.download_queue = [item for item in self.download_queue if item["status"] == "Baixando..."]
+            self.current_queue_index = 0 if self.download_queue else None
+        else:
+            self.download_queue.clear()
+            self.current_queue_index = None
+        self._refresh_queue_ui()
+        self._set_state()
+
+    def _refresh_queue_ui(self) -> None:
+        for child in self.queue_list_frame.winfo_children():
+            child.destroy()
+
+        if not self.download_queue:
+            self.card_queue.pack_forget()
+            return
+
+        if not self.card_queue.winfo_ismapped():
+            self.card_queue.pack(fill="x", pady=8, padx=4)
+
+        pending = sum(1 for item in self.download_queue if item["status"] == "Aguardando")
+        self.queue_title_lbl.configure(
+            text=f"📋 Fila de Downloads ({len(self.download_queue)} total • {pending} aguardando)"
+        )
+
+        status_icons = {
+            "Aguardando": ("⏳", COLOR_TEXT_MUTED),
+            "Baixando...": ("⬇", "#3B82F6"),
+            "Concluído": ("✅", COLOR_SUCCESS),
+            "Erro": ("❌", "#EF4444"),
+            "Cancelado": ("⛔", "#F59E0B"),
+        }
+
+        for idx, item in enumerate(self.download_queue):
+            row = ctk.CTkFrame(self.queue_list_frame, fg_color=COLOR_CARD, corner_radius=8)
+            row.pack(fill="x", padx=6, pady=4)
+            row.grid_columnconfigure(1, weight=1)
+
+            st_icon, st_color = status_icons.get(item["status"], ("⏳", COLOR_TEXT_MUTED))
+            _, plat_icon, _ = PLATFORM_INFO.get(item["platform"], PLATFORM_INFO["other"])
+
+            ctk.CTkLabel(
+                row,
+                text=f"{st_icon} {plat_icon}",
+                font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+                text_color=st_color,
+            ).grid(row=0, column=0, padx=(10, 6), pady=8)
+
+            title_text = item["title"] if len(item["title"]) <= 46 else f"{item['title'][:43]}..."
+            ctk.CTkLabel(
+                row,
+                text=title_text,
+                font=ctk.CTkFont(family="Segoe UI", size=12),
+                text_color=COLOR_TEXT_PRIMARY,
+                anchor="w",
+            ).grid(row=0, column=1, padx=4, pady=8, sticky="ew")
+
+            fmt_badge = f"{item['container'].upper()} • {item['q_label']}"
+            ctk.CTkLabel(
+                row,
+                text=fmt_badge,
+                font=ctk.CTkFont(family="Segoe UI", size=11, weight="bold"),
+                text_color=COLOR_TEXT_MUTED,
+            ).grid(row=0, column=2, padx=8, pady=8)
+
+            rem_btn = ctk.CTkButton(
+                row,
+                text="✕",
+                width=28,
+                height=26,
+                corner_radius=6,
+                fg_color="transparent",
+                hover_color=COLOR_CARD_BORDER,
+                text_color=COLOR_TEXT_MUTED,
+                state="disabled" if item["status"] == "Baixando..." else "normal",
+                command=lambda i=idx: self.remove_from_queue(i),
+            )
+            rem_btn.grid(row=0, column=3, padx=(0, 8), pady=6)
+
+    def start_queue(self) -> None:
+        if self.busy:
+            return
+        pending_items = [item for item in self.download_queue if item["status"] == "Aguardando"]
+        if not pending_items:
+            messagebox.showinfo(APP_NAME, "Não há itens pendentes na fila.")
+            return
+        if any(item["platform"] == "youtube" for item in pending_items):
+            if not self.prompt_login_if_not_logged("baixar os vídeos do YouTube na fila"):
+                return
+        self._persist()
+        self.queue_running = True
+        self._start_next_queue_item()
+
+    def _start_next_queue_item(self) -> None:
+        next_idx = next(
+            (i for i, item in enumerate(self.download_queue) if item["status"] == "Aguardando"),
+            None,
+        )
+        if next_idx is None:
+            self.queue_running = False
+            self.current_queue_index = None
+            done_count = sum(1 for item in self.download_queue if item["status"] == "Concluído")
+            err_count = sum(1 for item in self.download_queue if item["status"] == "Erro")
+            summary = f"✅ Fila concluída! {done_count} item(ns) baixado(s)"
+            if err_count:
+                summary += f" • {err_count} com erro."
+            else:
+                summary += "."
+            self._refresh_queue_ui()
+            self._finish(summary)
+            self.progress.set(1.0 if done_count else 0.0)
+            self.progress_detail_var.set("100%" if done_count else "")
+            if err_count:
+                errs = [f"• {it['title'][:40]}: {it['error']}" for it in self.download_queue if it["status"] == "Erro"]
+                messagebox.showwarning(APP_NAME, f"{summary}\n\nErros encontrados:\n" + "\n".join(errs[:5]))
+            return
+
+        self.current_queue_index = next_idx
+        item = self.download_queue[next_idx]
+        item["status"] = "Baixando..."
+        self._refresh_queue_ui()
+        self.progress.stop()
+        self.progress.configure(mode="determinate")
+        self.progress.set(0)
+        total = len(self.download_queue)
+        self.status_var.set(f"[Fila {next_idx + 1}/{total}] Iniciando: {item['title'][:50]}…")
+        self.progress_detail_var.set("0%")
+        self._run_worker(
+            self._download_worker,
+            item["url"],
+            item["height"],
+            item["container"],
+            item["folder"],
+            item["bitrate"],
+            item["is_playlist"],
+            item["playlist_title"],
+        )
 
     def _persist(self) -> None:
         self.settings.update(
@@ -1044,9 +1357,10 @@ class App(ctk.CTk):
                 "#EC4899",
             ),
             (
-                "⬇️ 6. Baixar e Abrir Pasta",
-                "Clique no botão vermelho '⬇ BAIXAR VÍDEO' (ou '⬇ BAIXAR PLAYLIST' / '⬇ BAIXAR ÁUDIO (MP3)').\n\n"
-                "• Acompanhe em tempo real o progresso percentual, velocidade de download e tempo restante.\n"
+                "⬇️ 6. Baixar Agora ou Usar a Fila de Downloads",
+                "Você pode baixar um item imediatamente no botão vermelho '⬇ BAIXAR VÍDEO' ou montar uma fila:\n\n"
+                "• Cole um link e clique em '➕ Na Fila' (nem precisa esperar analisar!) — você pode ir adicionando vários links do YouTube, Instagram, Facebook e TikTok.\n"
+                "• Depois, clique em '▶ Baixar Fila' para baixar todos em sequência automaticamente, mesmo enquanto você adiciona mais links!\n"
                 "• Ao finalizar, clique em '📂 Abrir Pasta' para ir direto até os arquivos prontos!",
                 COLOR_ACCENT,
             ),
@@ -1470,6 +1784,12 @@ class App(ctk.CTk):
 
     def _on_done(self, path: str | None) -> None:
         self.last_file = path
+        if self.queue_running and self.current_queue_index is not None:
+            if 0 <= self.current_queue_index < len(self.download_queue):
+                self.download_queue[self.current_queue_index]["status"] = "Concluído"
+            self.busy = False
+            self._start_next_queue_item()
+            return
         if getattr(self, "is_playlist", False):
             self._finish(f"✅ Playlist baixada com sucesso! Salva em: {path}")
         else:
@@ -1478,6 +1798,12 @@ class App(ctk.CTk):
         self.progress_detail_var.set("100%")
 
     def _on_cancelled(self, _payload) -> None:
+        if self.queue_running and self.current_queue_index is not None:
+            if 0 <= self.current_queue_index < len(self.download_queue):
+                self.download_queue[self.current_queue_index]["status"] = "Cancelado"
+            self.queue_running = False
+            self.current_queue_index = None
+            self._refresh_queue_ui()
         self._finish("Operação cancelada pelo usuário.")
         self.progress.set(0)
         self.progress_detail_var.set("")
@@ -1501,6 +1827,13 @@ class App(ctk.CTk):
         messagebox.showerror(APP_NAME, f"Erro ao abrir janela de login:\n{err}")
 
     def _on_error(self, message: str) -> None:
+        if self.queue_running and self.current_queue_index is not None:
+            if 0 <= self.current_queue_index < len(self.download_queue):
+                self.download_queue[self.current_queue_index]["status"] = "Erro"
+                self.download_queue[self.current_queue_index]["error"] = message.splitlines()[0]
+            self.busy = False
+            self._start_next_queue_item()
+            return
         self._finish(f"❌ Erro: {message}")
         self.progress.set(0)
         self.progress_detail_var.set("")
