@@ -382,24 +382,23 @@ def collect_subtitle_tracks(info: dict) -> list[dict]:
     tracks: list[dict] = []
     preferred_exts = ("json3", "vtt", "srt")
 
-    def _pick_fmt(fmts: list[dict]) -> dict | None:
+    def _pick_fmts(fmts: list[dict]) -> list[dict]:
         by_ext = {f.get("ext"): f for f in fmts if f.get("url")}
-        for ext in preferred_exts:
-            if ext in by_ext:
-                return by_ext[ext]
+        ordered = [by_ext[ext] for ext in preferred_exts if ext in by_ext]
         for f in fmts:
-            if f.get("url"):
-                return f
-        return None
+            if f.get("url") and f not in ordered:
+                ordered.append(f)
+        return ordered
 
     for auto_flag, source_key in ((False, "subtitles"), (True, "automatic_captions")):
         sub_map = info.get(source_key) or {}
         for lang, fmts in sub_map.items():
             if not fmts:
                 continue
-            chosen = _pick_fmt(fmts)
-            if not chosen:
+            ordered = _pick_fmts(fmts)
+            if not ordered:
                 continue
+            chosen = ordered[0]
             base_name = chosen.get("name") or lang
             suffix = " (Automática)" if auto_flag else ""
             tracks.append(
@@ -408,6 +407,7 @@ def collect_subtitle_tracks(info: dict) -> list[dict]:
                     "auto": auto_flag,
                     "ext": chosen.get("ext", "vtt"),
                     "url": chosen["url"],
+                    "candidates": [{"ext": f.get("ext", "vtt"), "url": f["url"]} for f in ordered[:3]],
                     "label": f"{base_name} [{lang}]{suffix}",
                 }
             )
@@ -1435,45 +1435,57 @@ class App(ctk.CTk):
         self.progress_detail_var.set("Transcrevendo...")
         self._run_worker(self._transcribe_worker, url, cached_info)
 
-    def _fetch_track_transcript(self, track: dict) -> tuple[str, str]:
-        req = urllib.request.Request(
-            track["url"],
-            headers={
-                "User-Agent": (
-                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
-                    "AppleWebKit/537.36 (KHTML, like Gecko) "
-                    "Chrome/131.0.0.0 Safari/537.36"
-                )
-            },
-        )
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            raw = resp.read().decode("utf-8", errors="replace")
-        ext = track.get("ext", "").lower()
-        if ext == "json3" or raw.lstrip().startswith("{"):
-            return parse_json3_transcript(raw)
-        return parse_vtt_transcript(raw)
+    def _fetch_track_transcript(self, track: dict, platform: str = "youtube", ydl: yt_dlp.YoutubeDL | None = None) -> tuple[str, str]:
+        candidates = track.get("candidates") or [{"ext": track.get("ext", "vtt"), "url": track["url"]}]
+        own_ydl = ydl is None
+        if own_ydl:
+            ydl = yt_dlp.YoutubeDL(self._base_opts(is_playlist=False, platform=platform))
+
+        last_exc: Exception | None = None
+        try:
+            for cand in candidates:
+                for attempt in range(2):
+                    try:
+                        resp = ydl.urlopen(cand["url"])
+                        raw = resp.read().decode("utf-8", errors="replace")
+                        ext = (cand.get("ext") or "").lower()
+                        if ext == "json3" or raw.lstrip().startswith("{"):
+                            return parse_json3_transcript(raw)
+                        return parse_vtt_transcript(raw)
+                    except Exception as exc:
+                        last_exc = exc
+                        if "429" in str(exc) and attempt == 0:
+                            import time
+                            time.sleep(2.0)
+                            continue
+                        break
+        finally:
+            if own_ydl:
+                ydl.close()
+
+        if last_exc:
+            raise last_exc
+        return "", ""
 
     def _transcribe_worker(self, url: str, cached_info: dict | None = None) -> None:
         try:
-            info = cached_info
-            if info is None:
-                platform = detect_platform(url)
-                opts = self._base_opts(is_playlist=False, platform=platform) | {
-                    "writesubtitles": True,
-                    "writeautomaticsub": True,
-                }
-                with yt_dlp.YoutubeDL(opts) as ydl:
-                    info = ydl.extract_info(url, download=False)
-            tracks = collect_subtitle_tracks(info)
-            if not tracks:
-                self.events.put(
-                    (
-                        "error",
-                        "Este vídeo não possui legendas nem legendas automáticas disponíveis para transcrever sem baixar.",
+            platform = detect_platform(url)
+            opts = self._base_opts(is_playlist=False, platform=platform) | {
+                "writesubtitles": True,
+                "writeautomaticsub": True,
+            }
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = cached_info if cached_info is not None else ydl.extract_info(url, download=False)
+                tracks = collect_subtitle_tracks(info)
+                if not tracks:
+                    self.events.put(
+                        (
+                            "error",
+                            "Este vídeo não possui legendas nem legendas automáticas disponíveis para transcrever sem baixar.",
+                        )
                     )
-                )
-                return
-            clean_text, srt_text = self._fetch_track_transcript(tracks[0])
+                    return
+                clean_text, srt_text = self._fetch_track_transcript(tracks[0], platform=platform, ydl=ydl)
             if not clean_text:
                 self.events.put(
                     (
@@ -1483,16 +1495,16 @@ class App(ctk.CTk):
                 )
                 return
             title = info.get("title") or "Transcrição"
-            self.events.put(("transcript", (title, tracks, 0, clean_text, srt_text)))
+            self.events.put(("transcript", (title, tracks, 0, clean_text, srt_text, platform)))
         except Exception as exc:
             self.events.put(("error", clean_error(exc)))
 
     def _on_transcript(self, payload: tuple) -> None:
-        title, tracks, initial_idx, clean_text, srt_text = payload
+        title, tracks, initial_idx, clean_text, srt_text, platform = payload
         self._finish("✅ Transcrição pronta (sem baixar o vídeo)!")
         self.progress.set(1.0)
         self.progress_detail_var.set("100%")
-        self._open_transcript_window(title, tracks, initial_idx, clean_text, srt_text)
+        self._open_transcript_window(title, tracks, initial_idx, clean_text, srt_text, platform)
 
     def _open_transcript_window(
         self,
@@ -1501,6 +1513,7 @@ class App(ctk.CTk):
         initial_idx: int,
         clean_text: str,
         srt_text: str,
+        platform: str = "youtube",
     ) -> None:
         win = ctk.CTkToplevel(self)
         win.title(f"Transcrição — {title[:50]}")
@@ -1548,7 +1561,7 @@ class App(ctk.CTk):
 
             def _load() -> None:
                 try:
-                    c_txt, s_txt = self._fetch_track_transcript(tracks[idx])
+                    c_txt, s_txt = self._fetch_track_transcript(tracks[idx], platform=platform)
                     win.after(0, lambda: _apply_text(c_txt, s_txt))
                 except Exception as exc:
                     err_msg = clean_error(exc)
