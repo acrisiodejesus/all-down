@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import html
 import io
 import json
 import os
@@ -303,6 +304,130 @@ def detect_platform(url: str) -> str:
     if "tiktok.com" in lower:
         return "tiktok"
     return "other"
+
+
+def format_srt_ms(ms: int) -> str:
+    ms = max(0, int(ms))
+    hours, rem = divmod(ms, 3600000)
+    minutes, rem = divmod(rem, 60000)
+    seconds, millis = divmod(rem, 1000)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d},{millis:03d}"
+
+
+def parse_vtt_transcript(vtt_text: str) -> tuple[str, str]:
+    lines = vtt_text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    clean_lines: list[str] = []
+    srt_blocks: list[str] = []
+    cue_idx = 0
+    i = 0
+    n = len(lines)
+
+    while i < n:
+        line = lines[i].strip()
+        if "-->" in line:
+            parts = line.split("-->")
+            start_ts = parts[0].strip().split(" ")[0].replace(".", ",")
+            end_ts = parts[1].strip().split(" ")[0].replace(".", ",")
+            if start_ts.count(":") == 1:
+                start_ts = f"00:{start_ts}"
+            if end_ts.count(":") == 1:
+                end_ts = f"00:{end_ts}"
+
+            i += 1
+            cue_lines: list[str] = []
+            while i < n and lines[i].strip() != "":
+                raw_line = re.sub(r"<[^>]+>", "", lines[i])
+                raw_line = html.unescape(raw_line).strip()
+                if raw_line:
+                    cue_lines.append(raw_line)
+                i += 1
+
+            if cue_lines:
+                cue_idx += 1
+                srt_blocks.append(f"{cue_idx}\n{start_ts} --> {end_ts}\n" + "\n".join(cue_lines))
+                for cl in cue_lines:
+                    if not clean_lines or clean_lines[-1] != cl:
+                        clean_lines.append(cl)
+        i += 1
+
+    return "\n".join(clean_lines).strip(), "\n\n".join(srt_blocks).strip()
+
+
+def parse_json3_transcript(raw_json: str) -> tuple[str, str]:
+    data = json.loads(raw_json)
+    events = data.get("events") or []
+    clean_lines: list[str] = []
+    srt_blocks: list[str] = []
+    cue_idx = 0
+
+    for ev in events:
+        segs = ev.get("segs") or []
+        text = "".join(s.get("utf8", "") for s in segs)
+        text = html.unescape(re.sub(r"\s+", " ", text)).strip()
+        if not text:
+            continue
+        if not clean_lines or clean_lines[-1] != text:
+            clean_lines.append(text)
+        start_ms = int(ev.get("tStartMs") or 0)
+        dur_ms = int(ev.get("dDurationMs") or 2500)
+        cue_idx += 1
+        srt_blocks.append(
+            f"{cue_idx}\n{format_srt_ms(start_ms)} --> {format_srt_ms(start_ms + dur_ms)}\n{text}"
+        )
+
+    return "\n".join(clean_lines).strip(), "\n\n".join(srt_blocks).strip()
+
+
+def collect_subtitle_tracks(info: dict) -> list[dict]:
+    tracks: list[dict] = []
+    preferred_exts = ("json3", "vtt", "srt")
+
+    def _pick_fmt(fmts: list[dict]) -> dict | None:
+        by_ext = {f.get("ext"): f for f in fmts if f.get("url")}
+        for ext in preferred_exts:
+            if ext in by_ext:
+                return by_ext[ext]
+        for f in fmts:
+            if f.get("url"):
+                return f
+        return None
+
+    for auto_flag, source_key in ((False, "subtitles"), (True, "automatic_captions")):
+        sub_map = info.get(source_key) or {}
+        for lang, fmts in sub_map.items():
+            if not fmts:
+                continue
+            chosen = _pick_fmt(fmts)
+            if not chosen:
+                continue
+            base_name = chosen.get("name") or lang
+            suffix = " (Automática)" if auto_flag else ""
+            tracks.append(
+                {
+                    "lang": lang,
+                    "auto": auto_flag,
+                    "ext": chosen.get("ext", "vtt"),
+                    "url": chosen["url"],
+                    "label": f"{base_name} [{lang}]{suffix}",
+                }
+            )
+
+    def _priority(t: dict) -> tuple[int, int, str]:
+        lang = t["lang"].lower()
+        if lang in ("pt", "pt-br", "pt-pt"):
+            lang_rank = 0
+        elif lang.startswith("pt"):
+            lang_rank = 1
+        elif lang in ("en", "en-us", "en-gb"):
+            lang_rank = 2
+        elif lang.startswith("es"):
+            lang_rank = 3
+        else:
+            lang_rank = 4
+        return (1 if t["auto"] else 0, lang_rank, lang)
+
+    tracks.sort(key=_priority)
+    return tracks
 
 
 class App(ctk.CTk):
@@ -778,31 +903,44 @@ class App(ctk.CTk):
         )
         self.queue_add_btn.grid(row=0, column=1, padx=(10, 0))
 
+        self.transcribe_btn = ctk.CTkButton(
+            actions,
+            text="📝 Transcrever",
+            height=46,
+            width=125,
+            corner_radius=10,
+            fg_color="#8B5CF6",
+            hover_color="#7C3AED",
+            font=ctk.CTkFont(family="Segoe UI", size=13, weight="bold"),
+            command=self.transcribe,
+        )
+        self.transcribe_btn.grid(row=0, column=2, padx=(10, 0))
+
         self.cancel_btn = ctk.CTkButton(
             actions,
             text="Cancelar",
             height=46,
-            width=100,
+            width=95,
             corner_radius=10,
             fg_color=COLOR_CARD_ALT,
             hover_color=COLOR_CARD_BORDER,
             text_color=COLOR_TEXT_PRIMARY,
             command=self.cancel,
         )
-        self.cancel_btn.grid(row=0, column=2, padx=(10, 0))
+        self.cancel_btn.grid(row=0, column=3, padx=(10, 0))
 
         self.open_btn = ctk.CTkButton(
             actions,
             text="📂 Abrir Pasta",
             height=46,
-            width=120,
+            width=115,
             corner_radius=10,
             fg_color=COLOR_CARD_ALT,
             hover_color=COLOR_CARD_BORDER,
             text_color=COLOR_TEXT_PRIMARY,
             command=self.open_folder,
         )
-        self.open_btn.grid(row=0, column=3, padx=(10, 0))
+        self.open_btn.grid(row=0, column=4, padx=(10, 0))
 
         self.progress = ctk.CTkProgressBar(
             bottom,
@@ -960,6 +1098,7 @@ class App(ctk.CTk):
         self.format_menu.configure(state="normal" if not busy else "disabled")
         self.cookies_box.configure(state="normal" if not busy else "disabled")
         self.login_btn.configure(state="disabled" if busy else "normal")
+        self.transcribe_btn.configure(state="disabled" if busy else "normal")
         self.cancel_btn.configure(state="normal" if busy else "disabled")
         has_pending = any(item["status"] == "Aguardando" for item in self.download_queue)
         self.queue_start_btn.configure(state="normal" if (not busy and has_pending) else "disabled")
@@ -1273,6 +1412,241 @@ class App(ctk.CTk):
             item["is_playlist"],
             item["playlist_title"],
         )
+
+    def transcribe(self) -> None:
+        if self.busy:
+            return
+        url = self.url_var.get().strip()
+        if not url:
+            messagebox.showinfo(APP_NAME, "Cole o link do vídeo antes de transcrever.")
+            return
+        platform = detect_platform(url)
+        if platform == "youtube" and not self.prompt_login_if_not_logged("transcrever este vídeo"):
+            return
+        use_cached = (
+            self.info is not None
+            and not getattr(self, "is_playlist", False)
+            and url in (self.analyzed_url, self.info.get("webpage_url") or "")
+        )
+        cached_info = self.info if use_cached else None
+        self.progress.configure(mode="indeterminate")
+        self.progress.start()
+        self.status_var.set("Extraindo legendas e transcrição sem baixar o vídeo…")
+        self.progress_detail_var.set("Transcrevendo...")
+        self._run_worker(self._transcribe_worker, url, cached_info)
+
+    def _fetch_track_transcript(self, track: dict) -> tuple[str, str]:
+        req = urllib.request.Request(
+            track["url"],
+            headers={
+                "User-Agent": (
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+                    "AppleWebKit/537.36 (KHTML, like Gecko) "
+                    "Chrome/131.0.0.0 Safari/537.36"
+                )
+            },
+        )
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+        ext = track.get("ext", "").lower()
+        if ext == "json3" or raw.lstrip().startswith("{"):
+            return parse_json3_transcript(raw)
+        return parse_vtt_transcript(raw)
+
+    def _transcribe_worker(self, url: str, cached_info: dict | None = None) -> None:
+        try:
+            info = cached_info
+            if info is None:
+                platform = detect_platform(url)
+                opts = self._base_opts(is_playlist=False, platform=platform) | {
+                    "writesubtitles": True,
+                    "writeautomaticsub": True,
+                }
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    info = ydl.extract_info(url, download=False)
+            tracks = collect_subtitle_tracks(info)
+            if not tracks:
+                self.events.put(
+                    (
+                        "error",
+                        "Este vídeo não possui legendas nem legendas automáticas disponíveis para transcrever sem baixar.",
+                    )
+                )
+                return
+            clean_text, srt_text = self._fetch_track_transcript(tracks[0])
+            if not clean_text:
+                self.events.put(
+                    (
+                        "error",
+                        "A faixa de legenda encontrada está vazia ou não pôde ser interpretada.",
+                    )
+                )
+                return
+            title = info.get("title") or "Transcrição"
+            self.events.put(("transcript", (title, tracks, 0, clean_text, srt_text)))
+        except Exception as exc:
+            self.events.put(("error", clean_error(exc)))
+
+    def _on_transcript(self, payload: tuple) -> None:
+        title, tracks, initial_idx, clean_text, srt_text = payload
+        self._finish("✅ Transcrição pronta (sem baixar o vídeo)!")
+        self.progress.set(1.0)
+        self.progress_detail_var.set("100%")
+        self._open_transcript_window(title, tracks, initial_idx, clean_text, srt_text)
+
+    def _open_transcript_window(
+        self,
+        title: str,
+        tracks: list[dict],
+        initial_idx: int,
+        clean_text: str,
+        srt_text: str,
+    ) -> None:
+        win = ctk.CTkToplevel(self)
+        win.title(f"Transcrição — {title[:50]}")
+        win.geometry("740x600")
+        win.minsize(600, 480)
+        win.configure(fg_color=COLOR_BG)
+        win.transient(self)
+
+        state = {"clean": clean_text, "srt": srt_text}
+
+        top_bar = ctk.CTkFrame(win, fg_color="transparent")
+        top_bar.pack(fill="x", padx=20, pady=(16, 8))
+        top_bar.grid_columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(
+            top_bar,
+            text=f"📝 {title}",
+            font=ctk.CTkFont(family="Segoe UI", size=15, weight="bold"),
+            text_color=COLOR_TEXT_PRIMARY,
+            wraplength=460,
+            justify="left",
+            anchor="w",
+        ).grid(row=0, column=0, sticky="w")
+
+        lang_labels = [t["label"] for t in tracks]
+        lang_var = ctk.StringVar(value=lang_labels[initial_idx])
+
+        textbox = ctk.CTkTextbox(
+            win,
+            fg_color=COLOR_CARD,
+            border_color=COLOR_CARD_BORDER,
+            border_width=1,
+            corner_radius=10,
+            text_color=COLOR_TEXT_PRIMARY,
+            font=ctk.CTkFont(family="Segoe UI", size=13),
+            wrap="word",
+        )
+        textbox.pack(fill="both", expand=True, padx=20, pady=8)
+        textbox.insert("1.0", clean_text)
+
+        def _on_lang_change(choice: str) -> None:
+            idx = lang_labels.index(choice) if choice in lang_labels else 0
+            textbox.delete("1.0", "end")
+            textbox.insert("1.0", "Carregando legenda no idioma selecionado…")
+
+            def _load() -> None:
+                try:
+                    c_txt, s_txt = self._fetch_track_transcript(tracks[idx])
+                    win.after(0, lambda: _apply_text(c_txt, s_txt))
+                except Exception as exc:
+                    err_msg = clean_error(exc)
+                    win.after(0, lambda: _apply_text(f"Erro ao carregar idioma:\n{err_msg}", ""))
+
+            def _apply_text(c_txt: str, s_txt: str) -> None:
+                if not win.winfo_exists():
+                    return
+                state["clean"] = c_txt
+                state["srt"] = s_txt
+                textbox.delete("1.0", "end")
+                textbox.insert("1.0", c_txt)
+
+            threading.Thread(target=_load, daemon=True).start()
+
+        lang_menu = ctk.CTkOptionMenu(
+            top_bar,
+            variable=lang_var,
+            values=lang_labels,
+            width=220,
+            height=34,
+            corner_radius=8,
+            fg_color=COLOR_CARD_ALT,
+            button_color=COLOR_CARD_BORDER,
+            button_hover_color=COLOR_ACCENT,
+            dropdown_fg_color=COLOR_CARD,
+            command=_on_lang_change,
+            font=ctk.CTkFont(family="Segoe UI", size=11),
+        )
+        lang_menu.grid(row=0, column=1, padx=(10, 0), sticky="e")
+
+        btn_bar = ctk.CTkFrame(win, fg_color="transparent")
+        btn_bar.pack(fill="x", padx=20, pady=(4, 16))
+
+        def _copy_all() -> None:
+            win.clipboard_clear()
+            win.clipboard_append(textbox.get("1.0", "end-1c"))
+            copy_btn.configure(text="✔ Copiado!")
+            win.after(1800, lambda: copy_btn.configure(text="📋 Copiar Tudo") if win.winfo_exists() else None)
+
+        def _save_file(ext: str) -> None:
+            safe_title = re.sub(r'[<>:"/\\|?*]', "_", title).strip()[:80] or "transcricao"
+            content = state["srt"] if ext == "srt" else textbox.get("1.0", "end-1c")
+            path = filedialog.asksaveasfilename(
+                parent=win,
+                initialdir=self.folder_var.get(),
+                initialfile=f"{safe_title}.{ext}",
+                defaultextension=f".{ext}",
+                filetypes=[(f"Arquivo {ext.upper()}", f"*.{ext}"), ("Todos os arquivos", "*.*")],
+            )
+            if path:
+                Path(path).write_text(content, encoding="utf-8")
+                messagebox.showinfo(APP_NAME, f"Transcrição salva em:\n{path}", parent=win)
+
+        copy_btn = ctk.CTkButton(
+            btn_bar,
+            text="📋 Copiar Tudo",
+            height=38,
+            corner_radius=8,
+            fg_color="#2563EB",
+            hover_color="#1D4ED8",
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            command=_copy_all,
+        )
+        copy_btn.pack(side="left", padx=(0, 8))
+
+        ctk.CTkButton(
+            btn_bar,
+            text="💾 Salvar .TXT",
+            height=38,
+            corner_radius=8,
+            fg_color="#10B981",
+            hover_color="#059669",
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            command=lambda: _save_file("txt"),
+        ).pack(side="left", padx=(0, 8))
+
+        ctk.CTkButton(
+            btn_bar,
+            text="💾 Salvar .SRT",
+            height=38,
+            corner_radius=8,
+            fg_color=COLOR_CARD_ALT,
+            hover_color=COLOR_CARD_BORDER,
+            font=ctk.CTkFont(family="Segoe UI", size=12, weight="bold"),
+            command=lambda: _save_file("srt"),
+        ).pack(side="left")
+
+        ctk.CTkButton(
+            btn_bar,
+            text="Fechar",
+            height=38,
+            width=90,
+            corner_radius=8,
+            fg_color=COLOR_CARD_ALT,
+            hover_color=COLOR_CARD_BORDER,
+            command=win.destroy,
+        ).pack(side="right")
 
     def _persist(self) -> None:
         self.settings.update(
