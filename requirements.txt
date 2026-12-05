@@ -4,3 +4,4 @@ pywebview
 bgutil-ytdlp-pot-provider
 customtkinter
 pillow
+faster-whisper

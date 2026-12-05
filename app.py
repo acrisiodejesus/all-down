@@ -9,9 +9,11 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import urllib.request
 import warnings
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from tkinter import filedialog, messagebox
 
@@ -374,6 +376,64 @@ def parse_json3_transcript(raw_json: str) -> tuple[str, str]:
         srt_blocks.append(
             f"{cue_idx}\n{format_srt_ms(start_ms)} --> {format_srt_ms(start_ms + dur_ms)}\n{text}"
         )
+
+    return "\n".join(clean_lines).strip(), "\n\n".join(srt_blocks).strip()
+
+
+def _parse_ttml_time_ms(val: str) -> int:
+    val = val.strip()
+    if not val:
+        return 0
+    if val.endswith("ms"):
+        return int(float(val[:-2]))
+    if val.endswith("s"):
+        return int(float(val[:-1]) * 1000)
+    parts = val.replace(",", ".").split(":")
+    if len(parts) == 3:
+        return int((int(parts[0]) * 3600 + int(parts[1]) * 60 + float(parts[2])) * 1000)
+    if len(parts) == 2:
+        return int((int(parts[0]) * 60 + float(parts[1])) * 1000)
+    return int(float(val) * 1000)
+
+
+def parse_xml_transcript(raw_xml: str) -> tuple[str, str]:
+    clean_lines: list[str] = []
+    srt_blocks: list[str] = []
+    cue_idx = 0
+    try:
+        root = ET.fromstring(raw_xml)
+    except Exception:
+        return "", ""
+
+    for elem in root.iter():
+        tag = elem.tag.split("}")[-1].lower()
+        if tag not in ("text", "p"):
+            continue
+        text = "".join(elem.itertext())
+        text = html.unescape(re.sub(r"\s+", " ", text)).strip()
+        if not text:
+            continue
+        if not clean_lines or clean_lines[-1] != text:
+            clean_lines.append(text)
+
+        start_ms = 0
+        end_ms = 0
+        if "t" in elem.attrib:
+            start_ms = int(float(elem.attrib.get("t", "0")))
+            dur_ms = int(float(elem.attrib.get("d", "2500")))
+            end_ms = start_ms + dur_ms
+        elif "start" in elem.attrib:
+            start_ms = int(float(elem.attrib.get("start", "0")) * 1000)
+            dur_ms = int(float(elem.attrib.get("dur", "2.5")) * 1000)
+            end_ms = start_ms + dur_ms
+        elif "begin" in elem.attrib:
+            start_ms = _parse_ttml_time_ms(elem.attrib.get("begin", "0"))
+            end_ms = _parse_ttml_time_ms(elem.attrib.get("end", "0")) or (start_ms + 2500)
+        else:
+            end_ms = start_ms + 2500
+
+        cue_idx += 1
+        srt_blocks.append(f"{cue_idx}\n{format_srt_ms(start_ms)} --> {format_srt_ms(end_ms)}\n{text}")
 
     return "\n".join(clean_lines).strip(), "\n\n".join(srt_blocks).strip()
 
@@ -1556,9 +1616,15 @@ class App(ctk.CTk):
                         resp = ydl.urlopen(cand["url"])
                         raw = resp.read().decode("utf-8", errors="replace")
                         ext = (cand.get("ext") or "").lower()
-                        if ext == "json3" or raw.lstrip().startswith("{"):
-                            return parse_json3_transcript(raw)
-                        return parse_vtt_transcript(raw)
+                        stripped = raw.lstrip()
+                        if ext == "json3" or stripped.startswith("{"):
+                            parsed = parse_json3_transcript(raw)
+                        elif stripped.startswith("<") or ext in ("srv1", "srv2", "srv3", "ttml", "xml"):
+                            parsed = parse_xml_transcript(raw)
+                        else:
+                            parsed = parse_vtt_transcript(raw)
+                        if parsed[0]:
+                            return parsed
                     except Exception as exc:
                         last_exc = exc
                         if "429" in str(exc) and attempt == 0:
@@ -1574,37 +1640,131 @@ class App(ctk.CTk):
             raise last_exc
         return "", ""
 
+    def _transcribe_via_audio(self, url: str, platform: str, title_hint: str = "") -> tuple[str, str, str, str]:
+        try:
+            from faster_whisper import WhisperModel
+        except ImportError as exc:
+            raise RuntimeError(
+                "O motor de transcrição por áudio (faster-whisper) não está instalado."
+            ) from exc
+
+        with tempfile.TemporaryDirectory(prefix="alldown_tr_") as tmpdir:
+            self.events.put(
+                ("transcript_status", "Sem legenda utilizável — baixando apenas o áudio temporário…")
+            )
+            outtmpl = os.path.join(tmpdir, "audio.%(ext)s")
+            opts = self._base_opts(is_playlist=False, platform=platform) | {
+                "format": "ba/b",
+                "outtmpl": outtmpl,
+                "windowsfilenames": True,
+                "progress_hooks": [self._progress_hook],
+            }
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+            title = info.get("title") or title_hint or "Transcrição"
+            audio_files = [
+                os.path.join(tmpdir, f)
+                for f in os.listdir(tmpdir)
+                if not f.endswith(".part")
+            ]
+            if not audio_files:
+                raise RuntimeError("Não foi possível obter o arquivo de áudio temporário.")
+            audio_path = audio_files[0]
+
+            self.events.put(
+                (
+                    "transcript_status",
+                    "Carregando IA Whisper (na primeira vez baixa ~145 MB do modelo)…",
+                )
+            )
+            models_dir = self.base_dir / "_whisper_models"
+            models_dir.mkdir(parents=True, exist_ok=True)
+            model = WhisperModel(
+                "base",
+                device="cpu",
+                compute_type="int8",
+                download_root=str(models_dir),
+            )
+
+            self.events.put(
+                ("transcript_status", "Transcrevendo áudio com IA Whisper… Aguarde alguns instantes.")
+            )
+            segments, seg_info = model.transcribe(audio_path, vad_filter=True)
+            clean_lines: list[str] = []
+            srt_blocks: list[str] = []
+            for idx, seg in enumerate(segments, start=1):
+                if self.cancel_flag.is_set():
+                    raise DownloadCancelled()
+                txt = seg.text.strip()
+                if not txt:
+                    continue
+                clean_lines.append(txt)
+                start_ms = int(seg.start * 1000)
+                end_ms = int(seg.end * 1000)
+                srt_blocks.append(f"{idx}\n{format_srt_ms(start_ms)} --> {format_srt_ms(end_ms)}\n{txt}")
+
+            detected_lang = getattr(seg_info, "language", "auto") or "auto"
+            return title, "\n".join(clean_lines).strip(), "\n\n".join(srt_blocks).strip(), detected_lang
+
     def _transcribe_worker(self, url: str, cached_info: dict | None = None) -> None:
         try:
             platform = detect_platform(url)
-            opts = self._base_opts(is_playlist=False, platform=platform) | {
-                "writesubtitles": True,
-                "writeautomaticsub": True,
-            }
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                info = cached_info if cached_info is not None else ydl.extract_info(url, download=False)
-                tracks = collect_subtitle_tracks(info)
-                if not tracks:
-                    self.events.put(
-                        (
-                            "error",
-                            "Este vídeo não possui legendas nem legendas automáticas disponíveis para transcrever sem baixar.",
-                        )
-                    )
-                    return
-                clean_text, srt_text = self._fetch_track_transcript(tracks[0], platform=platform, ydl=ydl)
+            title = "Transcrição"
+            tracks: list[dict] = []
+            clean_text = ""
+            srt_text = ""
+
+            try:
+                opts = self._base_opts(is_playlist=False, platform=platform) | {
+                    "writesubtitles": True,
+                    "writeautomaticsub": True,
+                }
+                with yt_dlp.YoutubeDL(opts) as ydl:
+                    info = cached_info if cached_info is not None else ydl.extract_info(url, download=False)
+                    title = info.get("title") or title
+                    tracks = collect_subtitle_tracks(info)
+                    if tracks:
+                        clean_text, srt_text = self._fetch_track_transcript(tracks[0], platform=platform, ydl=ydl)
+            except Exception:
+                clean_text = ""
+                srt_text = ""
+
+            if clean_text:
+                self.events.put(("transcript", (title, tracks, 0, clean_text, srt_text, platform)))
+                return
+
+            title, clean_text, srt_text, detected_lang = self._transcribe_via_audio(url, platform, title_hint=title)
             if not clean_text:
                 self.events.put(
                     (
                         "error",
-                        "A faixa de legenda encontrada está vazia ou não pôde ser interpretada.",
+                        "Não foi possível detectar fala neste áudio para transcrever.",
                     )
                 )
                 return
-            title = info.get("title") or "Transcrição"
-            self.events.put(("transcript", (title, tracks, 0, clean_text, srt_text, platform)))
+            whisper_tracks = [
+                {
+                    "lang": detected_lang,
+                    "auto": True,
+                    "ext": "whisper",
+                    "url": "",
+                    "label": f"Áudio via IA Whisper [{detected_lang}]",
+                }
+            ]
+            self.events.put(("transcript", (title, whisper_tracks, 0, clean_text, srt_text, platform)))
+        except DownloadCancelled:
+            self.events.put(("cancelled", None))
         except Exception as exc:
-            self.events.put(("error", clean_error(exc)))
+            if self.cancel_flag.is_set():
+                self.events.put(("cancelled", None))
+            else:
+                self.events.put(("error", clean_error(exc)))
+
+    def _on_transcript_status(self, message: str) -> None:
+        self.status_var.set(message)
+        self.transcript_title_lbl.configure(text=f"🎙 {message}")
+        self.transcript_box.delete("1.0", "end")
+        self.transcript_box.insert("1.0", message)
 
     def _on_transcript(self, payload: tuple) -> None:
         title, tracks, initial_idx, clean_text, srt_text, platform = payload
@@ -1634,6 +1794,8 @@ class App(ctk.CTk):
         self.transcript_box.delete("1.0", "end")
         self.transcript_box.insert("1.0", "Carregando legenda no idioma selecionado…")
         track = self.transcript_tracks[idx]
+        if not track.get("url"):
+            return
         platform = self.transcript_platform
 
         def _load() -> None:

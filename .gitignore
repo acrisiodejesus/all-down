@@ -26,6 +26,7 @@ bgutil_provider/server/tsconfig.tsbuildinfo
 cookies.txt
 .alldown.json
 .alldown_webview/
+_whisper_models/
 
 # Arquivos de sistema e IDE
 .idea/
