@@ -1687,9 +1687,31 @@ class App(ctk.CTk):
             )
 
             self.events.put(
-                ("transcript_status", "Transcrevendo áudio com IA Whisper… Aguarde alguns instantes.")
+                ("transcript_status", "Decodificando áudio e transcrevendo com IA Whisper… Aguarde.")
             )
-            segments, seg_info = model.transcribe(audio_path, vad_filter=True)
+            import numpy as np
+            ffmpeg_exe = self.ffmpeg or "ffmpeg"
+            cmd = [
+                ffmpeg_exe,
+                "-nostdin",
+                "-threads", "0",
+                "-i", audio_path,
+                "-f", "s16le",
+                "-ac", "1",
+                "-acodec", "pcm_s16le",
+                "-ar", "16000",
+                "-",
+            ]
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                creationflags=subprocess.CREATE_NO_WINDOW if sys.platform.startswith("win") else 0,
+            )
+            if proc.returncode != 0 or not proc.stdout:
+                raise RuntimeError("Não foi possível decodificar o áudio temporário com o FFmpeg.")
+            audio_np = np.frombuffer(proc.stdout, np.int16).flatten().astype(np.float32) / 32768.0
+
+            segments, seg_info = model.transcribe(audio_np, vad_filter=True)
             clean_lines: list[str] = []
             srt_blocks: list[str] = []
             for idx, seg in enumerate(segments, start=1):
