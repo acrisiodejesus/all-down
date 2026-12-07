@@ -529,6 +529,8 @@ class App(ctk.CTk):
         self.transcript_title = ""
         self.transcript_srt = ""
         self.transcript_platform = "youtube"
+        self._whisper_model = None
+        self._whisper_batched = None
         self.ffmpeg = find_ffmpeg()
         self.js_runtimes = find_js_runtimes()
         self.bgutil_server = find_bgutil_server()
@@ -1611,27 +1613,21 @@ class App(ctk.CTk):
         last_exc: Exception | None = None
         try:
             for cand in candidates:
-                for attempt in range(2):
-                    try:
-                        resp = ydl.urlopen(cand["url"])
-                        raw = resp.read().decode("utf-8", errors="replace")
-                        ext = (cand.get("ext") or "").lower()
-                        stripped = raw.lstrip()
-                        if ext == "json3" or stripped.startswith("{"):
-                            parsed = parse_json3_transcript(raw)
-                        elif stripped.startswith("<") or ext in ("srv1", "srv2", "srv3", "ttml", "xml"):
-                            parsed = parse_xml_transcript(raw)
-                        else:
-                            parsed = parse_vtt_transcript(raw)
-                        if parsed[0]:
-                            return parsed
-                    except Exception as exc:
-                        last_exc = exc
-                        if "429" in str(exc) and attempt == 0:
-                            import time
-                            time.sleep(2.0)
-                            continue
-                        break
+                try:
+                    resp = ydl.urlopen(cand["url"])
+                    raw = resp.read().decode("utf-8", errors="replace")
+                    ext = (cand.get("ext") or "").lower()
+                    stripped = raw.lstrip()
+                    if ext == "json3" or stripped.startswith("{"):
+                        parsed = parse_json3_transcript(raw)
+                    elif stripped.startswith("<") or ext in ("srv1", "srv2", "srv3", "ttml", "xml"):
+                        parsed = parse_xml_transcript(raw)
+                    else:
+                        parsed = parse_vtt_transcript(raw)
+                    if parsed[0]:
+                        return parsed
+                except Exception as exc:
+                    last_exc = exc
         finally:
             if own_ydl:
                 ydl.close()
@@ -1642,7 +1638,7 @@ class App(ctk.CTk):
 
     def _transcribe_via_audio(self, url: str, platform: str, title_hint: str = "") -> tuple[str, str, str, str]:
         try:
-            from faster_whisper import WhisperModel
+            from faster_whisper import BatchedInferencePipeline, WhisperModel
         except ImportError as exc:
             raise RuntimeError(
                 "O motor de transcrição por áudio (faster-whisper) não está instalado."
@@ -1650,11 +1646,11 @@ class App(ctk.CTk):
 
         with tempfile.TemporaryDirectory(prefix="alldown_tr_") as tmpdir:
             self.events.put(
-                ("transcript_status", "Sem legenda utilizável — baixando apenas o áudio temporário…")
+                ("transcript_status", "Sem legenda — baixando áudio leve temporário…")
             )
             outtmpl = os.path.join(tmpdir, "audio.%(ext)s")
             opts = self._base_opts(is_playlist=False, platform=platform) | {
-                "format": "ba/b",
+                "format": "wa/ba/b",
                 "outtmpl": outtmpl,
                 "windowsfilenames": True,
                 "progress_hooks": [self._progress_hook],
@@ -1671,23 +1667,26 @@ class App(ctk.CTk):
                 raise RuntimeError("Não foi possível obter o arquivo de áudio temporário.")
             audio_path = audio_files[0]
 
-            self.events.put(
-                (
-                    "transcript_status",
-                    "Carregando IA Whisper (na primeira vez baixa ~145 MB do modelo)…",
+            if self._whisper_model is None:
+                self.events.put(
+                    (
+                        "transcript_status",
+                        "Carregando IA Whisper (na primeira vez baixa ~145 MB do modelo)…",
+                    )
                 )
-            )
-            models_dir = self.base_dir / "_whisper_models"
-            models_dir.mkdir(parents=True, exist_ok=True)
-            model = WhisperModel(
-                "base",
-                device="cpu",
-                compute_type="int8",
-                download_root=str(models_dir),
-            )
+                models_dir = self.base_dir / "_whisper_models"
+                models_dir.mkdir(parents=True, exist_ok=True)
+                self._whisper_model = WhisperModel(
+                    "base",
+                    device="cpu",
+                    compute_type="int8",
+                    cpu_threads=max(4, os.cpu_count() or 4),
+                    download_root=str(models_dir),
+                )
+                self._whisper_batched = BatchedInferencePipeline(model=self._whisper_model)
 
             self.events.put(
-                ("transcript_status", "Decodificando áudio e transcrevendo com IA Whisper… Aguarde.")
+                ("transcript_status", "Decodificando áudio e iniciando transcrição em tempo real…")
             )
             import numpy as np
             ffmpeg_exe = self.ffmpeg or "ffmpeg"
@@ -1710,8 +1709,24 @@ class App(ctk.CTk):
             if proc.returncode != 0 or not proc.stdout:
                 raise RuntimeError("Não foi possível decodificar o áudio temporário com o FFmpeg.")
             audio_np = np.frombuffer(proc.stdout, np.int16).flatten().astype(np.float32) / 32768.0
+            total_dur = max(1.0, len(audio_np) / 16000.0)
 
-            segments, seg_info = model.transcribe(audio_np, vad_filter=True)
+            try:
+                segments, seg_info = self._whisper_batched.transcribe(
+                    audio_np,
+                    batch_size=8,
+                    beam_size=1,
+                )
+            except Exception:
+                segments, seg_info = self._whisper_model.transcribe(
+                    audio_np,
+                    beam_size=1,
+                    best_of=1,
+                    condition_on_previous_text=False,
+                    vad_filter=True,
+                )
+
+            self.events.put(("transcript_stream_start", title))
             clean_lines: list[str] = []
             srt_blocks: list[str] = []
             for idx, seg in enumerate(segments, start=1):
@@ -1724,6 +1739,8 @@ class App(ctk.CTk):
                 start_ms = int(seg.start * 1000)
                 end_ms = int(seg.end * 1000)
                 srt_blocks.append(f"{idx}\n{format_srt_ms(start_ms)} --> {format_srt_ms(end_ms)}\n{txt}")
+                pct = min(0.99, max(0.01, float(seg.end) / total_dur))
+                self.events.put(("transcript_chunk", (txt, pct)))
 
             detected_lang = getattr(seg_info, "language", "auto") or "auto"
             return title, "\n".join(clean_lines).strip(), "\n\n".join(srt_blocks).strip(), detected_lang
@@ -1787,6 +1804,25 @@ class App(ctk.CTk):
         self.transcript_title_lbl.configure(text=f"🎙 {message}")
         self.transcript_box.delete("1.0", "end")
         self.transcript_box.insert("1.0", message)
+
+    def _on_transcript_stream_start(self, title: str) -> None:
+        short_title = title if len(title) <= 62 else f"{title[:59]}..."
+        self.transcript_title_lbl.configure(text=f"🎙 Transcrevendo: {short_title}")
+        self.transcript_box.delete("1.0", "end")
+        self.progress.stop()
+        self.progress.configure(mode="determinate")
+        self.progress.set(0)
+        self.progress_detail_var.set("0%")
+
+    def _on_transcript_chunk(self, payload: tuple) -> None:
+        text, pct = payload
+        existing = self.transcript_box.get("1.0", "end-1c")
+        prefix = "\n" if existing else ""
+        self.transcript_box.insert("end", f"{prefix}{text}")
+        self.transcript_box.see("end")
+        self.progress.set(pct)
+        self.progress_detail_var.set(f"{pct * 100:.0f}%")
+        self.status_var.set(f"Transcrevendo áudio com IA Whisper… ({pct * 100:.0f}%)")
 
     def _on_transcript(self, payload: tuple) -> None:
         title, tracks, initial_idx, clean_text, srt_text, platform = payload
