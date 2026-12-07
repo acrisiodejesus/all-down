@@ -2094,16 +2094,13 @@ class App(ctk.CTk):
             "socket_timeout": 30,
         }
         if platform == "youtube":
-            extractor_args = {
-                "youtube": {
-                    "player_client": ["mweb", "web_embedded", "web"]
-                }
-            }
+            extractor_args = {}
             if self.bgutil_server and os.path.isdir(self.bgutil_server):
                 extractor_args["youtubepot-bgutilscript"] = {
                     "server_home": [str(self.bgutil_server)]
                 }
-            opts["extractor_args"] = extractor_args
+            if extractor_args:
+                opts["extractor_args"] = extractor_args
         else:
             opts["http_headers"] = {
                 "User-Agent": (
