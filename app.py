@@ -42,6 +42,9 @@ except ImportError:
     sys.exit(1)
 
 APP_NAME = "All Down"
+USER_DATA_DIR = Path.home() / ".alldown"
+DEFAULT_COOKIE_PATH = USER_DATA_DIR / "cookies.txt"
+WHISPER_MODELS_DIR = USER_DATA_DIR / "whisper_models"
 SETTINGS_FILE = Path.home() / ".alldown.json"
 BEST = "Melhor disponível"
 NO_COOKIES = "Não usar"
@@ -544,15 +547,35 @@ class App(ctk.CTk):
         self.container_var = ctk.StringVar(value=self.settings.get("container", "MP4"))
         self.folder_var = ctk.StringVar(value=self.settings.get("folder", default_download_dir()))
 
-        default_cookie_file = self.base_dir / "cookies.txt"
-        self.cookie_file = self.settings.get("cookie_file", "")
-        if default_cookie_file.is_file() and not self.cookie_file:
+        USER_DATA_DIR.mkdir(parents=True, exist_ok=True)
+        default_cookie_file = DEFAULT_COOKIE_PATH
+        saved_cookie_path = self.settings.get("cookie_file", "")
+        if not default_cookie_file.is_file():
+            for legacy_candidate in (
+                Path(saved_cookie_path) if saved_cookie_path else None,
+                self.base_dir / "cookies.txt",
+                Path.cwd() / "cookies.txt",
+            ):
+                if legacy_candidate and legacy_candidate.is_file() and check_cookie_auth(legacy_candidate):
+                    try:
+                        shutil.copy2(legacy_candidate, default_cookie_file)
+                        break
+                    except Exception:
+                        pass
+
+        if saved_cookie_path and os.path.isfile(saved_cookie_path):
+            self.cookie_file = saved_cookie_path
+        elif default_cookie_file.is_file():
             self.cookie_file = str(default_cookie_file)
             self.settings["cookie_file"] = self.cookie_file
+        else:
+            self.cookie_file = ""
 
         saved_cookies = self.settings.get("cookies")
-        if not saved_cookies:
+        if not saved_cookies or (saved_cookies == COOKIE_FILE and not check_cookie_auth(self.cookie_file) and check_cookie_auth(default_cookie_file)):
             if check_cookie_auth(self.cookie_file) or check_cookie_auth(default_cookie_file):
+                self.cookie_file = str(default_cookie_file) if check_cookie_auth(default_cookie_file) else self.cookie_file
+                self.settings["cookie_file"] = self.cookie_file
                 saved_cookies = COOKIE_FILE
             else:
                 saved_cookies = NO_COOKIES
@@ -1153,7 +1176,7 @@ class App(ctk.CTk):
             return True
         if self.cookies_var.get() == NO_COOKIES:
             return False
-        target = self.cookie_file if (self.cookie_file and os.path.isfile(self.cookie_file)) else (self.base_dir / "cookies.txt")
+        target = self.cookie_file if (self.cookie_file and os.path.isfile(self.cookie_file)) else DEFAULT_COOKIE_PATH
         return check_cookie_auth(target)
 
     def _check_login_on_startup(self) -> None:
@@ -1609,15 +1632,13 @@ class App(ctk.CTk):
 
     def _fetch_track_transcript(self, track: dict, platform: str = "youtube", ydl: yt_dlp.YoutubeDL | None = None) -> tuple[str, str]:
         candidates = track.get("candidates") or [{"ext": track.get("ext", "vtt"), "url": track["url"]}]
-        own_ydl = ydl is None
-        if own_ydl:
-            ydl = yt_dlp.YoutubeDL(self._base_opts(is_playlist=False, platform=platform))
+        base_opts = self._base_opts(is_playlist=False, platform=platform)
+        nocookie_opts = {k: v for k, v in base_opts.items() if k not in ("cookiefile", "cookiesfrombrowser")}
 
-        last_exc: Exception | None = None
-        try:
+        def _try_session(session: yt_dlp.YoutubeDL) -> tuple[str, str] | None:
             for cand in candidates:
                 try:
-                    resp = ydl.urlopen(cand["url"])
+                    resp = session.urlopen(cand["url"])
                     raw = resp.read().decode("utf-8", errors="replace")
                     ext = (cand.get("ext") or "").lower()
                     stripped = raw.lstrip()
@@ -1629,14 +1650,26 @@ class App(ctk.CTk):
                         parsed = parse_vtt_transcript(raw)
                     if parsed[0]:
                         return parsed
-                except Exception as exc:
-                    last_exc = exc
-        finally:
-            if own_ydl:
-                ydl.close()
+                except Exception:
+                    continue
+            return None
 
-        if last_exc:
-            raise last_exc
+        if ydl is not None:
+            res = _try_session(ydl)
+            if res:
+                return res
+        else:
+            with yt_dlp.YoutubeDL(base_opts) as s1:
+                res = _try_session(s1)
+                if res:
+                    return res
+
+        if "cookiefile" in base_opts or "cookiesfrombrowser" in base_opts:
+            with yt_dlp.YoutubeDL(nocookie_opts) as s2:
+                res = _try_session(s2)
+                if res:
+                    return res
+
         return "", ""
 
     def _extract_with_cookie_fallback(self, url: str, opts: dict, download: bool) -> dict:
@@ -1668,7 +1701,7 @@ class App(ctk.CTk):
             )
             outtmpl = os.path.join(tmpdir, "audio.%(ext)s")
             opts = self._base_opts(is_playlist=False, platform=platform) | {
-                "format": "wa/ba/b",
+                "format": "ba[protocol^=http][abr<=130]/ba[ext=m4a]/ba/b",
                 "outtmpl": outtmpl,
                 "windowsfilenames": True,
                 "progress_hooks": [self._progress_hook],
@@ -1691,14 +1724,13 @@ class App(ctk.CTk):
                         "Carregando IA Whisper (na primeira vez baixa ~145 MB do modelo)…",
                     )
                 )
-                models_dir = self.base_dir / "_whisper_models"
-                models_dir.mkdir(parents=True, exist_ok=True)
+                WHISPER_MODELS_DIR.mkdir(parents=True, exist_ok=True)
                 self._whisper_model = WhisperModel(
                     "base",
                     device="cpu",
                     compute_type="int8",
                     cpu_threads=max(4, os.cpu_count() or 4),
-                    download_root=str(models_dir),
+                    download_root=str(WHISPER_MODELS_DIR),
                 )
 
             self.events.put(
@@ -1733,6 +1765,7 @@ class App(ctk.CTk):
                 best_of=1,
                 condition_on_previous_text=False,
                 vad_filter=False,
+                no_speech_threshold=0.9,
             )
 
             self.events.put(("transcript_stream_start", title))
@@ -1766,20 +1799,19 @@ class App(ctk.CTk):
                 opts = self._base_opts(is_playlist=False, platform=platform) | {
                     "writesubtitles": True,
                     "writeautomaticsub": True,
+                    "ignore_no_formats_error": True,
                 }
-                with yt_dlp.YoutubeDL(opts) as ydl:
-                    info = cached_info if cached_info is not None else ydl.extract_info(url, download=False)
-                    title = info.get("title") or title
-                    tracks = collect_subtitle_tracks(info)
-                    chosen_idx = 0
-                    for idx, tr in enumerate(tracks[:5]):
-                        try:
+                info = cached_info if cached_info is not None else self._extract_with_cookie_fallback(url, opts, download=False)
+                title = info.get("title") or title
+                tracks = collect_subtitle_tracks(info)
+                chosen_idx = 0
+                if tracks:
+                    with yt_dlp.YoutubeDL(opts) as ydl:
+                        for idx, tr in enumerate(tracks[:5]):
                             clean_text, srt_text = self._fetch_track_transcript(tr, platform=platform, ydl=ydl)
                             if clean_text:
                                 chosen_idx = idx
                                 break
-                        except Exception:
-                            continue
             except Exception:
                 clean_text = ""
                 srt_text = ""
@@ -2069,8 +2101,8 @@ class App(ctk.CTk):
                     cmd = [sys.executable, str(self.base_dir / "login.py")]
 
                 proc = subprocess.run(cmd, capture_output=True, text=True)
-                cookie_target = self.base_dir / "cookies.txt"
-                if "SUCCESS:" in proc.stdout or cookie_target.is_file():
+                cookie_target = DEFAULT_COOKIE_PATH
+                if "SUCCESS:" in proc.stdout or check_cookie_auth(cookie_target):
                     self.events.put(("login_success", str(cookie_target)))
                 else:
                     self.events.put(("login_cancelled", None))
@@ -2135,13 +2167,12 @@ class App(ctk.CTk):
         if browser:
             opts["cookiesfrombrowser"] = (browser,)
         elif self.cookies_var.get() == COOKIE_FILE:
-            target = self.cookie_file if (self.cookie_file and os.path.isfile(self.cookie_file)) else str(self.base_dir / "cookies.txt")
+            target = self.cookie_file if (self.cookie_file and os.path.isfile(self.cookie_file)) else str(DEFAULT_COOKIE_PATH)
             if os.path.isfile(target):
                 opts["cookiefile"] = target
         elif self.cookies_var.get() != NO_COOKIES:
-            default_cookie = self.base_dir / "cookies.txt"
-            if default_cookie.is_file():
-                opts["cookiefile"] = str(default_cookie)
+            if DEFAULT_COOKIE_PATH.is_file():
+                opts["cookiefile"] = str(DEFAULT_COOKIE_PATH)
 
         return opts
 
@@ -2152,8 +2183,7 @@ class App(ctk.CTk):
                 ("playlist?list=" in url) or ("list=" in url and "watch" not in url) or ("list=" in url)
             )
             analyze_opts = self._base_opts(is_playlist=is_plist_url, platform=platform) | {"extract_flat": "in_playlist"}
-            with yt_dlp.YoutubeDL(analyze_opts) as ydl:
-                info = ydl.extract_info(url, download=False)
+            info = self._extract_with_cookie_fallback(url, analyze_opts, download=False)
 
             is_playlist = info.get("_type") == "playlist" or "entries" in info
             thumb_pil = None

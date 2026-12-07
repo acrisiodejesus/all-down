@@ -13,8 +13,9 @@ def get_base_dir() -> Path:
     return Path(__file__).parent
 
 
-LOGIN_URL = "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fwww.youtube.com"
-COOKIE_TARGET = get_base_dir() / "cookies.txt"
+USER_DATA_DIR = Path.home() / ".alldown"
+LOGIN_URL = "https://www.youtube.com/account"
+COOKIE_TARGET = USER_DATA_DIR / "cookies.txt"
 STORAGE_DIR = Path.home() / ".alldown_webview"
 
 AUTH_COOKIE_KEYS = {
@@ -32,6 +33,7 @@ AUTH_COOKIE_KEYS = {
 
 
 def cookies_to_netscape(cookie_list: list, output_file: Path) -> int:
+    output_file.parent.mkdir(parents=True, exist_ok=True)
     lines = [
         "# Netscape HTTP Cookie File",
         "# http://curl.haxx.se/rfc/cookie_spec.html",
