@@ -472,19 +472,22 @@ def collect_subtitle_tracks(info: dict) -> list[dict]:
                 }
             )
 
-    def _priority(t: dict) -> tuple[int, int, str]:
+    def _priority(t: dict) -> tuple[int, int, int, int, str]:
         lang = t["lang"].lower()
-        if lang in ("pt", "pt-br", "pt-pt"):
+        is_translated = 1 if "tlang=" in t["url"] else 0
+        is_orig = 0 if (lang.endswith("-orig") or is_translated == 0) else 1
+        base_lang = lang.removesuffix("-orig")
+        if base_lang in ("pt", "pt-br", "pt-pt"):
             lang_rank = 0
-        elif lang.startswith("pt"):
+        elif base_lang.startswith("pt"):
             lang_rank = 1
-        elif lang in ("en", "en-us", "en-gb"):
+        elif base_lang in ("en", "en-us", "en-gb"):
             lang_rank = 2
-        elif lang.startswith("es"):
+        elif base_lang.startswith("es"):
             lang_rank = 3
         else:
             lang_rank = 4
-        return (1 if t["auto"] else 0, lang_rank, lang)
+        return (1 if t["auto"] else 0, is_translated, is_orig, lang_rank, lang)
 
     tracks.sort(key=_priority)
     return tracks
@@ -1768,14 +1771,22 @@ class App(ctk.CTk):
                     info = cached_info if cached_info is not None else ydl.extract_info(url, download=False)
                     title = info.get("title") or title
                     tracks = collect_subtitle_tracks(info)
-                    if tracks:
-                        clean_text, srt_text = self._fetch_track_transcript(tracks[0], platform=platform, ydl=ydl)
+                    chosen_idx = 0
+                    for idx, tr in enumerate(tracks[:5]):
+                        try:
+                            clean_text, srt_text = self._fetch_track_transcript(tr, platform=platform, ydl=ydl)
+                            if clean_text:
+                                chosen_idx = idx
+                                break
+                        except Exception:
+                            continue
             except Exception:
                 clean_text = ""
                 srt_text = ""
+                chosen_idx = 0
 
             if clean_text:
-                self.events.put(("transcript", (title, tracks, 0, clean_text, srt_text, platform)))
+                self.events.put(("transcript", (title, tracks, chosen_idx, clean_text, srt_text, platform)))
                 return
 
             title, clean_text, srt_text, detected_lang = self._transcribe_via_audio(url, platform, title_hint=title)
