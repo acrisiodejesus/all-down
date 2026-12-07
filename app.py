@@ -1653,7 +1653,7 @@ class App(ctk.CTk):
 
     def _transcribe_via_audio(self, url: str, platform: str, title_hint: str = "") -> tuple[str, str, str, str]:
         try:
-            from faster_whisper import BatchedInferencePipeline, WhisperModel
+            from faster_whisper import WhisperModel
         except ImportError as exc:
             raise RuntimeError(
                 "O motor de transcrição por áudio (faster-whisper) não está instalado."
@@ -1697,7 +1697,6 @@ class App(ctk.CTk):
                     cpu_threads=max(4, os.cpu_count() or 4),
                     download_root=str(models_dir),
                 )
-                self._whisper_batched = BatchedInferencePipeline(model=self._whisper_model)
 
             self.events.put(
                 ("transcript_status", "Decodificando áudio e iniciando transcrição em tempo real…")
@@ -1725,20 +1724,13 @@ class App(ctk.CTk):
             audio_np = np.frombuffer(proc.stdout, np.int16).flatten().astype(np.float32) / 32768.0
             total_dur = max(1.0, len(audio_np) / 16000.0)
 
-            try:
-                segments, seg_info = self._whisper_batched.transcribe(
-                    audio_np,
-                    batch_size=8,
-                    beam_size=1,
-                )
-            except Exception:
-                segments, seg_info = self._whisper_model.transcribe(
-                    audio_np,
-                    beam_size=1,
-                    best_of=1,
-                    condition_on_previous_text=False,
-                    vad_filter=True,
-                )
+            segments, seg_info = self._whisper_model.transcribe(
+                audio_np,
+                beam_size=1,
+                best_of=1,
+                condition_on_previous_text=False,
+                vad_filter=False,
+            )
 
             self.events.put(("transcript_stream_start", title))
             clean_lines: list[str] = []
