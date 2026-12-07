@@ -43,6 +43,7 @@ pyinstaller_args = [
     "--add-data", f"{BASE_DIR / 'assets'};assets",
     "--collect-all", "customtkinter",
     "--collect-all", "yt_dlp",
+    "--collect-all", "yt_dlp_ejs",
     "--collect-all", "yt_dlp_plugins",
     "--collect-all", "webview",
     "--collect-all", "PIL",

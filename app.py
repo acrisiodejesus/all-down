@@ -1636,6 +1636,21 @@ class App(ctk.CTk):
             raise last_exc
         return "", ""
 
+    def _extract_with_cookie_fallback(self, url: str, opts: dict, download: bool) -> dict:
+        try:
+            with yt_dlp.YoutubeDL(opts) as ydl:
+                return ydl.extract_info(url, download=download)
+        except Exception as exc:
+            err_l = str(exc).lower()
+            has_cookies = "cookiefile" in opts or "cookiesfrombrowser" in opts
+            if has_cookies and ("requested format is not available" in err_l or "only images are available" in err_l):
+                fallback_opts = {
+                    k: v for k, v in opts.items() if k not in ("cookiefile", "cookiesfrombrowser")
+                }
+                with yt_dlp.YoutubeDL(fallback_opts) as ydl:
+                    return ydl.extract_info(url, download=download)
+            raise
+
     def _transcribe_via_audio(self, url: str, platform: str, title_hint: str = "") -> tuple[str, str, str, str]:
         try:
             from faster_whisper import BatchedInferencePipeline, WhisperModel
@@ -1655,8 +1670,7 @@ class App(ctk.CTk):
                 "windowsfilenames": True,
                 "progress_hooks": [self._progress_hook],
             }
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(url, download=True)
+            info = self._extract_with_cookie_fallback(url, opts, download=True)
             title = info.get("title") or title_hint or "Transcrição"
             audio_files = [
                 os.path.join(tmpdir, f)
@@ -2235,8 +2249,7 @@ class App(ctk.CTk):
                 "postprocessor_hooks": [self._postprocessor_hook],
             }
         try:
-            with yt_dlp.YoutubeDL(opts) as ydl:
-                info = ydl.extract_info(url, download=True)
+            info = self._extract_with_cookie_fallback(url, opts, download=True)
             if is_playlist:
                 self.events.put(("done", target_folder))
             else:
