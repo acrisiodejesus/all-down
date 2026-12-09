@@ -51,6 +51,7 @@ pyinstaller_args = [
     "--collect-all", "ctranslate2",
     "--collect-all", "onnxruntime",
     "--collect-all", "tokenizers",
+    "--exclude-module", "imageio_ffmpeg",
     "--hidden-import", "webview.platforms.edgechromium",
     "--hidden-import", "webview.platforms.winforms",
     "--hidden-import", "pythonnet",
