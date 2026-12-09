@@ -19,6 +19,7 @@ bin/
 # Dependencias do Node.js
 node_modules/
 bgutil_provider/server/node_modules/
+bgutil_provider/server/node_modules_old/
 bgutil_provider/server/build/
 bgutil_provider/server/tsconfig.tsbuildinfo
 

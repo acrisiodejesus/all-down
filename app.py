@@ -42,6 +42,7 @@ except ImportError:
     sys.exit(1)
 
 APP_NAME = "All Down"
+APP_VERSION = "1.1.0"
 USER_DATA_DIR = Path.home() / ".alldown"
 DEFAULT_COOKIE_PATH = USER_DATA_DIR / "cookies.txt"
 WHISPER_MODELS_DIR = USER_DATA_DIR / "whisper_models"
@@ -500,7 +501,7 @@ class App(ctk.CTk):
     def __init__(self) -> None:
         super().__init__()
         ctk.set_appearance_mode("dark")
-        self.title(f"{APP_NAME} — Downloader Universal 4K")
+        self.title(f"{APP_NAME} v{APP_VERSION} — Downloader Universal 4K")
         self.geometry("920x780")
         self.minsize(840, 700)
         self.configure(fg_color=COLOR_BG)

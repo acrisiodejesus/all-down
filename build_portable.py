@@ -98,21 +98,25 @@ if (BASE_DIR / "bgutil_provider" / "server").is_dir():
             print(f"AVISO: ignorado ao copiar {src}: {err}")
 
 readme_content = """===============================================================
-  ALL DOWN — DOWNLOADER UNIVERSAL 4K / MP3 (PORTÁTIL)
+  ALL DOWN v1.1.0 — DOWNLOADER UNIVERSAL, FILA & TRANSCRIÇÃO (PORTÁTIL)
 ===============================================================
 
 PLATAFORMAS SUPORTADAS:
-- YouTube (vídeos até 4K/8K, playlists e MP3)
-- Instagram (vídeos e Reels)
-- Facebook (vídeos e Reels)
-- TikTok (vídeos e áudios)
+- YouTube (vídeos até 4K/8K, playlists, MP3 e transcrição)
+- Instagram (vídeos, Reels e transcrição via IA Whisper)
+- Facebook (vídeos, Reels e transcrição via IA Whisper)
+- TikTok (vídeos, áudios e transcrição)
+
+RECURSOS PRINCIPAIS:
+- Interface em Abas: Download, Fila de Downloads e Transcrição na Tela
+- Fila de Downloads: adicione vários links e baixe todos em sequência
+- Transcrição Híbrida: extrai legendas originais em 1s ou transcreve áudio via IA Whisper local
 
 COMO USAR:
 1. Dê um duplo clique em "AllDown.exe" para abrir o aplicativo.
-2. Cole o link do vídeo, Reel ou playlist.
-3. Clique em "Analisar Vídeo".
-4. Escolha a resolução ou selecione MP3 para baixar apenas o áudio.
-5. Clique em "BAIXAR VÍDEO" (ou "BAIXAR PLAYLIST").
+2. Cole o link no topo e escolha: "Analisar", "Na Fila" ou "Transcrever".
+3. Na aba Download, escolha MP4, MKV ou MP3 e clique em "BAIXAR VÍDEO".
+4. Na aba Transcrição, copie o texto direto da tela ou salve em .TXT / .SRT.
 
 DENTRO DO APLICATIVO:
 - Clique no botão "📖 Como Usar" no topo para o tutorial interativo completo.

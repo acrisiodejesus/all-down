@@ -1,7 +1,7 @@
-# All Down — Downloader Universal 4K/8K (YouTube, Instagram, Facebook & TikTok)
+# All Down v1.1.0 — Downloader Universal 4K/8K, Fila & Transcrição IA
 
-[![Download All Down Portable](https://img.shields.io/badge/Download-All%20Down%20Port%C3%A1til-E50914?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/acrisiodejesus/all-down/releases/latest/download/AllDown-Portable.zip)
-[![GitHub Releases](https://img.shields.io/badge/Todas%20as%20Vers%C3%B5es-Releases-24292e?style=for-the-badge&logo=github)](https://github.com/acrisiodejesus/all-down/releases)
+[![Download All Down Portable](https://img.shields.io/badge/Download-All%20Down%20v1.1.0%20Port%C3%A1til-E50914?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/acrisiodejesus/all-down/releases/latest/download/AllDown-Portable.zip)
+[![GitHub Releases](https://img.shields.io/badge/Vers%C3%A3o-v1.1.0-10B981?style=for-the-badge&logo=github)](https://github.com/acrisiodejesus/all-down/releases)
 
 ### 📦 Download da Versão Portátil (Pronta para Usar)
 
@@ -20,6 +20,10 @@ All Down é uma aplicação desktop moderna para Windows desenvolvida para reali
 ## Recursos
 
 - **Suporte Multi-Plataforma**: Baixe vídeos, Reels, Shorts, Stories públicos e áudios do **YouTube, Instagram, Facebook e TikTok** com detecção automática de plataforma.
+- **Fila de Downloads Sequencial**: Adicione vários links de diferentes plataformas mesmo com downloads em andamento e baixe todos automaticamente em sequência.
+- **Transcrição na Tela (Legendas + IA Whisper Local)**: Extraia a transcrição completa em 1 segundo via legendas originais ou transcreva automaticamente o áudio localmente com **Faster-Whisper** sem chave de API, pronto para copiar (`Ctrl + C`) ou salvar em `.TXT` e `.SRT`.
+- **Interface em Abas (Windows 11 Dark)**: Área organizada em `⬇ Download`, `📋 Fila` e `📝 Transcrição`, além de mensagens de erro amigáveis em português.
+- **Sessão Persistente Segura (`~/.alldown`)**: Login do YouTube e modelos de IA ficam salvos na pasta do usuário, preservados entre atualizações.
 - **Resoluções Ultra HD**: Download e detecção automática de resoluções de 360p até 4K (2160p) e 8K (4320p).
 - **Download de Playlists Completas**: Baixe playlists inteiras de vídeos ou áudios em lote com um clique, organizadas automaticamente em pastas próprias com numeração sequencial.
 - **Download de Áudio em MP3**: Opção para extrair e baixar exclusivamente o áudio em MP3 com taxa de bits configurável (até 320 kbps de máxima fidelidade) e metadados embutidos.
