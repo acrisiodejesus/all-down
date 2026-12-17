@@ -1,7 +1,7 @@
-# All Down v1.1.0 — Downloader Universal 4K/8K, Fila & Transcrição IA
+# All Down v1.1.1 — Downloader Universal 4K/8K, Fila & Transcrição IA
 
-[![Download All Down Portable](https://img.shields.io/badge/Download-All%20Down%20v1.1.0%20Port%C3%A1til-E50914?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/acrisiodejesus/all-down/releases/latest/download/AllDown-Portable.zip)
-[![GitHub Releases](https://img.shields.io/badge/Vers%C3%A3o-v1.1.0-10B981?style=for-the-badge&logo=github)](https://github.com/acrisiodejesus/all-down/releases)
+[![Download All Down Portable](https://img.shields.io/badge/Download-All%20Down%20v1.1.1%20Port%C3%A1til-E50914?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/acrisiodejesus/all-down/releases/latest/download/AllDown-Portable.zip)
+[![GitHub Releases](https://img.shields.io/badge/Vers%C3%A3o-v1.1.1-10B981?style=for-the-badge&logo=github)](https://github.com/acrisiodejesus/all-down/releases)
 
 ### 📦 Download da Versão Portátil (Pronta para Usar)
 

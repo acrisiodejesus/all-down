@@ -99,7 +99,7 @@ if (BASE_DIR / "bgutil_provider" / "server").is_dir():
             print(f"AVISO: ignorado ao copiar {src}: {err}")
 
 readme_content = """===============================================================
-  ALL DOWN v1.1.0 — DOWNLOADER UNIVERSAL, FILA & TRANSCRIÇÃO (PORTÁTIL)
+  ALL DOWN v1.1.1 — DOWNLOADER UNIVERSAL, FILA & TRANSCRIÇÃO (PORTÁTIL)
 ===============================================================
 
 PLATAFORMAS SUPORTADAS:

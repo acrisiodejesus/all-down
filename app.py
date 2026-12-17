@@ -107,7 +107,7 @@ class CompatPostProcessor(PostProcessor):
         return [], info
 
 APP_NAME = "All Down"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 USER_DATA_DIR = Path.home() / ".alldown"
 DEFAULT_COOKIE_PATH = USER_DATA_DIR / "cookies.txt"
 WHISPER_MODELS_DIR = USER_DATA_DIR / "whisper_models"
