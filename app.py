@@ -33,6 +33,7 @@ from PIL import Image
 try:
     import yt_dlp
     from yt_dlp.utils import DownloadCancelled
+    from yt_dlp.postprocessor.common import PostProcessor
 except ImportError:
     ctk.CTk().withdraw()
     messagebox.showerror(
@@ -40,6 +41,70 @@ except ImportError:
         "O pacote yt-dlp não está instalado.\nRode run.bat para instalar as dependências.",
     )
     sys.exit(1)
+
+
+class CompatPostProcessor(PostProcessor):
+    def __init__(self, ffmpeg_path: str, events: queue.Queue) -> None:
+        super().__init__(None)
+        self.ffmpeg_path = ffmpeg_path
+        self.events = events
+
+    def _probe(self, path: str) -> tuple[str, str]:
+        proc = subprocess.run(
+            [self.ffmpeg_path, "-hide_banner", "-i", path],
+            capture_output=True,
+            text=True,
+            errors="replace",
+            creationflags=subprocess.CREATE_NO_WINDOW if sys.platform.startswith("win") else 0,
+        )
+        out = proc.stderr or ""
+        vmatch = re.search(r"Video:\s*([a-z0-9_]+)", out)
+        amatch = re.search(r"Audio:\s*([a-z0-9_]+)", out)
+        return (vmatch.group(1).lower() if vmatch else ""), (amatch.group(1).lower() if amatch else "")
+
+    def run(self, info: dict) -> tuple[list, dict]:
+        path = info.get("filepath")
+        if not path or not os.path.isfile(path) or not path.lower().endswith(".mp4"):
+            return [], info
+        try:
+            vcodec, acodec = self._probe(path)
+        except Exception:
+            return [], info
+
+        video_ok = vcodec in ("", "h264")
+        audio_ok = acodec in ("", "aac")
+        if video_ok and audio_ok:
+            return [], info
+
+        self.events.put(("compat_status", "Convertendo para formato compatível com celulares e leitores (H.264 + AAC)…"))
+        tmp_path = os.path.splitext(path)[0] + ".compat.mp4"
+        cmd = [self.ffmpeg_path, "-y", "-nostdin", "-i", path]
+        if video_ok:
+            cmd += ["-c:v", "copy"]
+        else:
+            cmd += ["-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p"]
+        if audio_ok:
+            cmd += ["-c:a", "copy"]
+        else:
+            cmd += ["-c:a", "aac", "-b:a", "192k"]
+        cmd += ["-movflags", "+faststart", tmp_path]
+        try:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                creationflags=subprocess.CREATE_NO_WINDOW if sys.platform.startswith("win") else 0,
+            )
+            if proc.returncode == 0 and os.path.isfile(tmp_path) and os.path.getsize(tmp_path) > 0:
+                os.replace(tmp_path, path)
+        except Exception:
+            pass
+        finally:
+            if os.path.isfile(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
+        return [], info
 
 APP_NAME = "All Down"
 APP_VERSION = "1.1.0"
@@ -1673,10 +1738,15 @@ class App(ctk.CTk):
 
         return "", ""
 
-    def _extract_with_cookie_fallback(self, url: str, opts: dict, download: bool) -> dict:
-        try:
-            with yt_dlp.YoutubeDL(opts) as ydl:
+    def _extract_with_cookie_fallback(self, url: str, opts: dict, download: bool, post_processors: list | None = None) -> dict:
+        def _run(run_opts: dict) -> dict:
+            with yt_dlp.YoutubeDL(run_opts) as ydl:
+                for pp in post_processors or []:
+                    ydl.add_post_processor(pp, when="post_process")
                 return ydl.extract_info(url, download=download)
+
+        try:
+            return _run(opts)
         except Exception as exc:
             err_l = str(exc).lower()
             has_cookies = "cookiefile" in opts or "cookiesfrombrowser" in opts
@@ -1684,8 +1754,7 @@ class App(ctk.CTk):
                 fallback_opts = {
                     k: v for k, v in opts.items() if k not in ("cookiefile", "cookiesfrombrowser")
                 }
-                with yt_dlp.YoutubeDL(fallback_opts) as ydl:
-                    return ydl.extract_info(url, download=download)
+                return _run(fallback_opts)
             raise
 
     def _transcribe_via_audio(self, url: str, platform: str, title_hint: str = "") -> tuple[str, str, str, str]:
@@ -1848,6 +1917,12 @@ class App(ctk.CTk):
                 self.events.put(("cancelled", None))
             else:
                 self.events.put(("error", clean_error(exc)))
+
+    def _on_compat_status(self, message: str) -> None:
+        self.progress.configure(mode="indeterminate")
+        self.progress.start()
+        self.status_var.set(message)
+        self.progress_detail_var.set("Convertendo...")
 
     def _on_transcript_status(self, message: str) -> None:
         self.status_var.set(message)
@@ -2221,6 +2296,7 @@ class App(ctk.CTk):
 
     def _download_worker(self, url: str, height: int | None, container: str, folder: str, bitrate: str = "320", is_playlist: bool = False, playlist_title: str = "") -> None:
         platform = detect_platform(url)
+        compat_pps: list = []
         target_folder = folder
         if is_playlist:
             clean_title = re.sub(r'[<>:"/\\|?*]', "_", playlist_title).strip() or "Playlist"
@@ -2230,9 +2306,9 @@ class App(ctk.CTk):
         if container == "mp3":
             fmt = "ba/b"
             if is_playlist:
-                outtmpl = os.path.join(target_folder, "%(playlist_index)02d - %(title)s.%(ext)s")
+                outtmpl = os.path.join(target_folder, "%(playlist_index)02d - %(title,id).100B [%(id)s].%(ext)s")
             else:
-                outtmpl = os.path.join(target_folder, "%(title)s.%(ext)s")
+                outtmpl = os.path.join(target_folder, "%(title,id).100B [%(id)s].%(ext)s")
             postprocessors = [
                 {
                     "key": "FFmpegExtractAudio",
@@ -2266,11 +2342,11 @@ class App(ctk.CTk):
                 fmt = f"bv*[height={height}]+ba/b[height={height}]/bv*[height<={height}]+ba/b"
 
             if is_playlist:
-                outtmpl = os.path.join(target_folder, "%(playlist_index)02d - %(title)s [%(height)sp].%(ext)s")
+                outtmpl = os.path.join(target_folder, "%(playlist_index)02d - %(title,id).100B [%(id)s] [%(height)sp].%(ext)s")
             elif height is None and platform != "youtube":
-                outtmpl = os.path.join(target_folder, "%(title)s.%(ext)s")
+                outtmpl = os.path.join(target_folder, "%(title,id).100B [%(id)s].%(ext)s")
             else:
-                outtmpl = os.path.join(target_folder, "%(title)s [%(height)sp].%(ext)s")
+                outtmpl = os.path.join(target_folder, "%(title,id).100B [%(id)s] [%(height)sp].%(ext)s")
 
             opts = self._base_opts(is_playlist=is_playlist, platform=platform) | {
                 "format": fmt,
@@ -2282,8 +2358,13 @@ class App(ctk.CTk):
                 "progress_hooks": [self._progress_hook],
                 "postprocessor_hooks": [self._postprocessor_hook],
             }
+            if container == "mp4":
+                opts["format_sort"] = ["vcodec:h264", "res", "acodec:aac", "ext:mp4:m4a"]
+                opts["postprocessor_args"] = {"merger": ["-movflags", "+faststart"]}
+                if self.ffmpeg:
+                    compat_pps.append(CompatPostProcessor(self.ffmpeg, self.events))
         try:
-            info = self._extract_with_cookie_fallback(url, opts, download=True)
+            info = self._extract_with_cookie_fallback(url, opts, download=True, post_processors=compat_pps)
             if is_playlist:
                 self.events.put(("done", target_folder))
             else:
